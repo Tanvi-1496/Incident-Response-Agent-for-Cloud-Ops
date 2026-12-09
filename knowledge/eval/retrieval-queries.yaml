@@ -1,0 +1,51 @@
+# Labelled retrieval queries. "relevant" lists document ids in order of usefulness (first = most relevant).
+# Written by hand for the AEGIS demo corpus; used by `aegis eval retrieval` (Recall@k, MRR, nDCG@k).
+queries:
+  - q: "orders returning 500 after a new release, UndefinedColumn in logs"
+    relevant: [rb-bad-deployment-rollback, pm-2026-014, rb-high-error-rate]
+  - q: "how do I roll back a deployment safely"
+    relevant: [rb-bad-deployment-rollback]
+  - q: "timeout acquiring database connection from pool"
+    relevant: [rb-db-pool-exhaustion, pm-2026-021]
+  - q: "inventory pool saturated latency rising cpu flat"
+    relevant: [rb-db-pool-exhaustion, pm-2026-021, rb-latency-regression]
+  - q: "connection leak pool use climbs while traffic is flat"
+    relevant: [rb-db-pool-exhaustion, pm-2026-021]
+  - q: "memory keeps growing then container OOMKilled and restarts"
+    relevant: [rb-memory-leak, pm-2026-033, rb-crash-loop]
+  - q: "saw-tooth memory pattern after new catalog version"
+    relevant: [pm-2026-033, rb-memory-leak]
+  - q: "CPU above 0.7 cores while request rate is flat"
+    relevant: [rb-cpu-saturation]
+  - q: "should I scale replicas or restart for high CPU"
+    relevant: [rb-cpu-saturation, rb-latency-regression]
+  - q: "payments failing because the payment provider returns 503"
+    relevant: [rb-upstream-dependency-failure, pm-2026-027]
+  - q: "UpstreamErrors alert on orders for peer inventory"
+    relevant: [rb-upstream-dependency-failure, rb-high-error-rate]
+  - q: "restarting payments did not help external provider outage"
+    relevant: [pm-2026-027, rb-upstream-dependency-failure]
+  - q: "service down crash loop missing environment variable"
+    relevant: [rb-crash-loop]
+  - q: "p95 latency above 750 ms where is the time going"
+    relevant: [rb-latency-regression, rb-db-pool-exhaustion]
+  - q: "error budget burn rate page gateway availability"
+    relevant: [arch-service-catalogue, rb-high-error-rate]
+  - q: "who owns the orders service and what is its SLO"
+    relevant: [arch-service-catalogue]
+  - q: "checkout request path through gateway orders inventory payments"
+    relevant: [arch-meridian-overview]
+  - q: "which services use a PostgreSQL connection pool"
+    relevant: [arch-meridian-overview, rb-db-pool-exhaustion]
+  - q: "migration ran after the code that needs the new column"
+    relevant: [pm-2026-014, rb-bad-deployment-rollback]
+  - q: "HighErrorRate fired, how to find the origin service"
+    relevant: [rb-high-error-rate, arch-meridian-overview]
+  - q: "approval needed for rollback HIGH risk authorisation"
+    relevant: [rb-bad-deployment-rollback, arch-service-catalogue]
+  - q: "release ordering schema change contract test"
+    relevant: [pm-2026-014]
+  - q: "do not raise DB_POOL_SIZE during an incident max_connections"
+    relevant: [rb-db-pool-exhaustion]
+  - q: "diagnostics before restart read-only collect"
+    relevant: [rb-memory-leak, rb-upstream-dependency-failure]
