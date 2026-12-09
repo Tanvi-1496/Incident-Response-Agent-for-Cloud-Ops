@@ -261,20 +261,20 @@ services:
   # ------------------------------------------------------------------ Meridian demo system (profile demo)
   gateway:
     <<: *meridian
-    environment: { <<: *meridian-env, MERIDIAN_ROLE: gateway }
+    environment: { <<: *meridian-env, MERIDIAN_ROLE: gateway, MERIDIAN_VERSION: "${GATEWAY_VERSION:-1.8.1}" }
     ports: ["127.0.0.1:8081:8080"]
   catalog:
     <<: *meridian
-    environment: { <<: *meridian-env, MERIDIAN_ROLE: catalog }
+    environment: { <<: *meridian-env, MERIDIAN_ROLE: catalog, MERIDIAN_VERSION: "${CATALOG_VERSION:-1.8.1}" }
   orders:
     <<: *meridian
-    environment: { <<: *meridian-env, MERIDIAN_ROLE: orders }
+    environment: { <<: *meridian-env, MERIDIAN_ROLE: orders, MERIDIAN_VERSION: "${ORDERS_VERSION:-1.8.1}" }
   inventory:
     <<: *meridian
-    environment: { <<: *meridian-env, MERIDIAN_ROLE: inventory }
+    environment: { <<: *meridian-env, MERIDIAN_ROLE: inventory, MERIDIAN_VERSION: "${INVENTORY_VERSION:-1.8.1}" }
   payments:
     <<: *meridian
-    environment: { <<: *meridian-env, MERIDIAN_ROLE: payments }
+    environment: { <<: *meridian-env, MERIDIAN_ROLE: payments, MERIDIAN_VERSION: "${PAYMENTS_VERSION:-1.8.1}" }
   psp-sim:
     <<: *meridian
     environment: { <<: *meridian-env, MERIDIAN_ROLE: psp-sim }
