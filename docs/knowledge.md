@@ -36,3 +36,16 @@ AEGIS remembers only incidents whose root cause a human confirmed. That confirma
 - **Each memory item holds:** a fingerprint text (service, fault class, alert names, hypothesis title and statement), the root cause, the resolution (the last remediation action and its outcome, when there was one) and who confirmed it.
 - **Source of truth:** Postgres. The vector index of the memory is rebuilt from Postgres whenever the two disagree, so losing the in-process store, or a Qdrant volume, loses nothing.
 - **Recall:** returns past incidents with cosine similarity ≥ 0.35 and excludes the incident under investigation.
+
+## Models and offline use
+
+fastembed downloads models into `FASTEMBED_CACHE_PATH`, which is `/data/models` in the images and the `models` volume in Compose. The download happens once. The reranker is loaded only when `AEGIS_KNOWLEDGE_MODE=hybrid_rerank`.
+
+If the download fails (no network, or a TLS-intercepting proxy), AEGIS falls back to the hashing embedder and logs `embeddings.fastembed_unavailable`. To pre-seed an offline machine, copy a populated cache into the volume:
+
+```powershell
+docker cp $env:TEMP\fastembed_cache\. aegis-worker-1:/data/models/
+docker restart aegis-worker-1
+```
+
+Verified live on 2026-12-09 (Qdrant store, bge-small) for the inventory pool leak, INC-0003. The leading hypothesis's knowledge evidence cited `PM-2026-021 § Summary`, `db-pool-exhaustion.md § Symptoms` and `high-error-rate.md § Diagnosis`.

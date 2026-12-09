@@ -491,7 +491,15 @@ async def knowledge_node(state: InvestigationState) -> dict[str, Any]:
         new_evidence = []
         for h in ranked:
             query = f"{h.title}. {h.statement}"
-            cites = await index.search_docs(query, k=3, mode=s.knowledge_mode)
+            # Documents whose metadata says they cover this fault class come first; the rest of the list is
+            # filled from the unfiltered search so related guidance (a postmortem, say) can still appear.
+            cites = await index.search_docs(
+                query, k=2, mode=s.knowledge_mode, where={"fault_classes": [h.fault_class]}
+            )
+            seen = {c.doc_id for c in cites}
+            cites += [
+                c for c in await index.search_docs(query, k=4, mode=s.knowledge_mode) if c.doc_id not in seen
+            ][: 3 - len(cites)]
             key = await record_derived(
                 uuid.UUID(str(ctx.incident_id)),
                 "knowledge",

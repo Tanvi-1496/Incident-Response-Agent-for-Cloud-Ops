@@ -96,12 +96,13 @@ class KnowledgeIndex:
         embedder: Embedder,
         store: VectorStore,
         collection: str,
-        reranker: Reranker | None,
+        reranker: Reranker | Literal["default"] | None,
     ) -> None:
         self.docs = {d.id: d for d in docs}
         self.chunks = {c.id: c for c in chunks}
         self._order = [c.id for c in chunks]
-        self.embedder, self.store, self.collection, self.reranker = embedder, store, collection, reranker
+        self.embedder, self.store, self.collection = embedder, store, collection
+        self._reranker = reranker
         self._bm25 = BM25([c.embed_text() for c in chunks])
 
     # ------------------------------------------------------------------ building
@@ -149,8 +150,14 @@ class KnowledgeIndex:
         for old in await st.collections():
             if old.startswith(prefix) and old != collection:
                 await st.drop(old)
-        rr = get_reranker() if reranker == "default" else reranker
-        return cls(docs, chunks, emb, st, collection, rr)
+        return cls(docs, chunks, emb, st, collection, reranker)
+
+    @property
+    def reranker(self) -> Reranker | None:
+        """Loaded on first use: most deployments never rerank, so they never pay for the model."""
+        if self._reranker == "default":
+            self._reranker = get_reranker()
+        return self._reranker
 
     # ------------------------------------------------------------------ querying
     def _bm25_ranked(self, query: str, where: dict[str, list[str]] | None) -> list[tuple[str, float]]:
@@ -237,7 +244,13 @@ class KnowledgeIndex:
             "documents": len(self.docs),
             "chunks": len(self.chunks),
             "embedder": self.embedder.name,
-            "reranker": self.reranker.name if self.reranker else None,
+            "reranker": (
+                f"{get_settings().reranker_model} (loaded on first use)"
+                if self._reranker == "default"
+                else self._reranker.name
+                if self._reranker
+                else None
+            ),
             "store": self.store.name,
             "collection": self.collection,
         }
