@@ -92,7 +92,18 @@ class LiveBackend:
             )
             d = data.get("data", {})
             if d.get("resultType") == "matrix":
-                return {"type": "series", "series": _series_from_prom({"data": d})}
+                # Loki omits steps with zero matching lines; a quiet stream must read as 0, not as missing data.
+                series = _series_from_prom({"data": d})
+                grid = [
+                    start.timestamp() + i * step_s
+                    for i in range(int((end - start).total_seconds() // step_s) + 1)
+                ]
+                if not series:
+                    series = [{"labels": {}, "points": []}]
+                for s in series:
+                    have = {round(p[0]): p[1] for p in s["points"]}
+                    s["points"] = [[t, have.get(round(t), 0.0)] for t in grid]
+                return {"type": "series", "series": series}
             lines = []
             for stream in d.get("result", []):
                 for ts, line in stream.get("values", []):
@@ -107,14 +118,16 @@ class LiveBackend:
                 "limit": MAX_TRACES,
             }
             if t.name == "error_traces":
-                q["tags"] = json.dumps({"error": "true"})
+                # Span error status is not a searchable tag in every Jaeger version: fetch a wider sample and keep
+                # the traces that contain an error span.
+                q["limit"] = 100
             if t.name == "slow_traces":
                 q["minDuration"] = "500ms"
             data = await self._get(f"{self.s.jaeger_url}/api/traces", q)
-            return {
-                "type": "traces",
-                "traces": [_summarise_trace(tr) for tr in data.get("data") or []][:MAX_TRACES],
-            }
+            traces = [_summarise_trace(tr) for tr in data.get("data") or []]
+            if t.name == "error_traces":
+                traces = [tr for tr in traces if tr["error_spans"]]
+            return {"type": "traces", "traces": traces[:MAX_TRACES]}
         raise TelemetryUnavailable(f"source {t.source} is not served by the live backend")
 
 

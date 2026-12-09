@@ -171,3 +171,29 @@ class TestFixtureBackend:
             get_template("error_logs"), "", {"service": "x"}, END, END, 15
         )
         assert out["lines"] == [] and "no fixture" in out["note"]
+
+
+def test_mitigated_fault_is_judged_on_its_worst_segment() -> None:
+    from aegis.telemetry.summarise import series_stats
+
+    # 30 min of steady baseline, 6 min of pool exhaustion, then 30 min of recovery below baseline.
+    base = [[float(i * 15), 0.60 + 0.01 * (i % 3)] for i in range(120)]
+    fault = [[float((120 + i) * 15), 1.0] for i in range(24)]
+    recovery = [[float((144 + i) * 15), 0.30 + 0.01 * (i % 3)] for i in range(120)]
+    st = series_stats(base + fault + recovery, anchor=120 * 15.0, worse_when="higher", unit="ratio")
+    assert st["verdict"] == "degraded"
+    assert st["peak_mean"] == 1.0
+    assert st["recovered"] is True
+    assert st["onset_ts"] == 120 * 15.0
+
+
+def test_noise_alone_does_not_trip_the_worst_segment() -> None:
+    import random
+
+    from aegis.telemetry.summarise import series_stats
+
+    rng = random.Random(7)
+    pts = [[float(i * 15), 0.5 + rng.gauss(0, 0.02)] for i in range(240)]
+    st = series_stats(pts, anchor=120 * 15.0, worse_when="higher", unit="ratio")
+    assert st["verdict"] == "normal"
+    assert "peak_mean" not in st

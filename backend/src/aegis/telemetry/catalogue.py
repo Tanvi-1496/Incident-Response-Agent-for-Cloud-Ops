@@ -138,13 +138,13 @@ _T = [
         "",
         "either",
     ),
-    # --- logs (Loki; JSON lines parsed at query time) ---
+    # --- logs (Loki; "level" is a stream label set by Alloy, so no query-time JSON parsing is needed) ---
     QueryTemplate(
         "error_logs",
         "log",
         "loki",
         "Error-level log lines",
-        '{service="{service}"} | json | level=~"ERROR|CRITICAL"',
+        '{service="{service}", level=~"ERROR|CRITICAL"}',
         ("service",),
     ),
     QueryTemplate(
@@ -152,7 +152,7 @@ _T = [
         "log",
         "loki",
         "Log lines per second by level",
-        'sum by (level) (count_over_time({service="{service}"} | json [1m])) / 60',
+        'sum by (level) (count_over_time({service="{service}"}[1m])) / 60',
         ("service",),
         "lines/s",
     ),

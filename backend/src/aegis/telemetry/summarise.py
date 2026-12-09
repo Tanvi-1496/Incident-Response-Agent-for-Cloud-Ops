@@ -48,6 +48,26 @@ ABS_FLOOR = {
 }
 
 
+PEAK_SEGMENT_S = 120
+
+
+def _worst_segment(pts: list[tuple[float, float]], worse_when: str) -> list[float]:
+    """Values of the PEAK_SEGMENT_S-long run with the worst mean (empty if the window is too short)."""
+    best: list[float] = []
+    best_mean = 0.0
+    j = 0
+    for i in range(len(pts)):
+        while j < len(pts) and pts[j][0] - pts[i][0] < PEAK_SEGMENT_S:
+            j += 1
+        if pts[j - 1][0] - pts[i][0] < PEAK_SEGMENT_S * 0.8 or j - i < MIN_BASELINE_POINTS:
+            break
+        seg = [v for _, v in pts[i:j]]
+        m = statistics.fmean(seg)
+        if not best or (m > best_mean if worse_when == "higher" else m < best_mean):
+            best, best_mean = seg, m
+    return best
+
+
 def series_stats(
     points: list[list[float]], anchor: float, worse_when: str = "higher", unit: str = ""
 ) -> dict[str, Any]:
@@ -108,6 +128,29 @@ def series_stats(
     )
     direction = "up" if out["current_mean"] > bmean else "down"
     worse = shifted and (worse_when == "either" or (worse_when == "higher") == (direction == "up"))
+    if not worse and worse_when != "either":
+        # A fault that was mitigated inside the window is diluted by the recovery that follows it,
+        # so also judge the worst sustained segment (PEAK_SEGMENT_S) against the same baseline.
+        seg = _worst_segment([(t, v) for t, v in points if t >= anchor and not math.isnan(v)], worse_when)
+        if seg:
+            smean = statistics.fmean(seg)
+            try:
+                sp = float(mannwhitneyu(base, seg, alternative="two-sided").pvalue)  # type: ignore[no-untyped-call]
+            except ValueError:
+                sp = 1.0
+            if (
+                not math.isnan(sp)
+                and sp < 0.01
+                and abs(smean - med) / scale >= 3
+                and abs(smean - med) >= ABS_FLOOR.get(unit, 0.0)
+                and ((smean > med) == (worse_when == "higher"))
+            ):
+                shifted = worse = True
+                direction = "up" if smean > med else "down"
+                out["peak_mean"] = smean
+                out["recovered"] = not bad(out["last"])
+                if onset is None:
+                    onset = next((t for t, v in pts if bad(v)), None)
     out["verdict"] = "degraded" if worse else "shifted" if shifted else "normal"
     if shifted:  # an onset is only meaningful for a signal that actually moved
         out["onset"], out["onset_ts"] = _iso(onset), onset
@@ -153,7 +196,7 @@ def summarise(
             return f"{who} running version(s) {', '.join(versions)}" + (
                 f"; first seen in window: {', '.join(new)}" if new else ""
             ), stats
-        worst = max(per, key=lambda x: abs(x.get("robust_z", 0)))
+        worst = max(per, key=lambda x: (x["verdict"] == "degraded", abs(x.get("robust_z", 0))))
         u = t.unit
         if worst["verdict"] in ("no_data", "no_baseline"):
             tag = f"[{worst['label']}]" if worst["label"] else ""
@@ -162,7 +205,10 @@ def summarise(
             line = (
                 f"{who} {t.name}{'[' + worst['label'] + ']' if worst['label'] else ''}: "
                 f"{_fmt(worst['baseline_mean'], u)} → {_fmt(worst['current_mean'], u)} "
-                f"(max {_fmt(worst['current_max'], u)}), {worst['verdict']}"
+                f"(max {_fmt(worst['current_max'], u)}"
+                + (f", worst 2 min {_fmt(worst['peak_mean'], u)}" if "peak_mean" in worst else "")
+                + f"), {worst['verdict']}"
+                + (", since recovered" if worst.get("recovered") else "")
                 + (f", onset {worst['onset']}" if worst.get("onset") else "")
                 + (f", p={worst['p_value']:.1g}" if worst["verdict"] != "normal" else "")
             )
