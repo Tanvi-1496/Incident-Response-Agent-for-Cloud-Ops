@@ -1,0 +1,169 @@
+"""``aegis`` command-line entrypoint.
+
+aegis api            run the HTTP API
+aegis worker         run the investigation orchestrator
+aegis warden         run the remediation executor
+aegis sentinel       run the anomaly detector
+aegis migrate        apply database migrations
+aegis bootstrap      create the four demo users (password from AEGIS_BOOTSTRAP_ADMIN_PASSWORD)
+aegis create-user    create one user
+aegis verify-audit   verify the audit hash chain
+aegis openapi        write the OpenAPI document to a file
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import getpass
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def _run_api(args: argparse.Namespace) -> None:
+    import uvicorn
+
+    uvicorn.run("aegis.main:app", host=args.host, port=args.port, proxy_headers=True, log_config=None)
+
+
+def _migrate(_: argparse.Namespace) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    here = Path(__file__).resolve().parents[2]
+    cfg = Config(str(here / "alembic.ini"))
+    cfg.set_main_option("script_location", str(here / "migrations"))
+    command.upgrade(cfg, "head")
+    print("migrations applied")
+
+
+async def _create_user(username: str, display: str, role: str, password: str, *, exist_ok: bool) -> bool:
+    from sqlalchemy import select
+
+    from aegis.audit.chain import append_audit
+    from aegis.db.models import User
+    from aegis.db.session import dispose_engine, session_scope
+    from aegis.security.passwords import hash_password
+
+    try:
+        async with session_scope() as s:
+            if (await s.execute(select(User).where(User.username == username))).scalar_one_or_none():
+                if exist_ok:
+                    return False
+                raise SystemExit(f"user {username} already exists")
+            s.add(
+                User(
+                    username=username, display_name=display, role=role, password_hash=hash_password(password)
+                )
+            )
+            await append_audit(s, actor="cli", action="user.create", subject=username, payload={"role": role})
+        return True
+    finally:
+        await dispose_engine()
+
+
+def _bootstrap(_: argparse.Namespace) -> None:
+    from aegis.core.config import get_settings
+
+    secret = get_settings().bootstrap_admin_password
+    if secret is None or len(secret.get_secret_value()) < 12:
+        raise SystemExit("Set AEGIS_BOOTSTRAP_ADMIN_PASSWORD (12+ characters) before running bootstrap.")
+    pw = secret.get_secret_value()
+    for username, display, role in [
+        ("admin", "Admin", "admin"),
+        ("approver", "Approver", "approver"),
+        ("responder", "On-call Responder", "responder"),
+        ("viewer", "Viewer", "viewer"),
+    ]:
+        made = asyncio.run(_create_user(username, display, role, pw, exist_ok=True))
+        print(f"{'created' if made else 'exists '} {username:10} role={role}")
+
+
+def _create_user_cmd(args: argparse.Namespace) -> None:
+    pw = os.environ.get("AEGIS_NEW_USER_PASSWORD") or getpass.getpass("Password (12+ chars): ")
+    if len(pw) < 12:
+        raise SystemExit("password must be at least 12 characters")
+    asyncio.run(
+        _create_user(args.username, args.display_name or args.username, args.role, pw, exist_ok=False)
+    )
+    print(f"created {args.username}")
+
+
+def _verify_audit(_: argparse.Namespace) -> None:
+    from aegis.audit.chain import verify_chain
+    from aegis.db.session import dispose_engine, session_scope
+
+    async def run() -> int:
+        async with session_scope() as s:
+            rep = await verify_chain(s)
+        await dispose_engine()
+        print(json.dumps(rep.__dict__, indent=2))
+        return 0 if rep.ok else 1
+
+    sys.exit(asyncio.run(run()))
+
+
+def _openapi(args: argparse.Namespace) -> None:
+    from aegis.api.app import create_app
+
+    Path(args.out).write_text(json.dumps(create_app().openapi(), indent=2) + "\n", encoding="utf-8")
+    print(f"wrote {args.out}")
+
+
+def _worker(_: argparse.Namespace) -> None:
+    from aegis.orchestration.worker import run_worker
+
+    asyncio.run(run_worker())
+
+
+def _warden(args: argparse.Namespace) -> None:
+    import uvicorn
+
+    uvicorn.run("aegis.warden.app:app", host=args.host, port=args.port, log_config=None)
+
+
+def _sentinel(_: argparse.Namespace) -> None:
+    from aegis.sentinel.service import run_sentinel
+
+    asyncio.run(run_sentinel())
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="aegis", description="AEGIS command line")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    api = sub.add_parser("api", help="run the HTTP API")
+    api.add_argument("--host", default="127.0.0.1")
+    api.add_argument("--port", type=int, default=8000)
+    api.set_defaults(func=_run_api)
+
+    sub.add_parser("worker", help="run the investigation orchestrator").set_defaults(func=_worker)
+
+    w = sub.add_parser("warden", help="run the remediation executor")
+    w.add_argument("--host", default="127.0.0.1")
+    w.add_argument("--port", type=int, default=8100)
+    w.set_defaults(func=_warden)
+
+    sub.add_parser("sentinel", help="run the anomaly detector").set_defaults(func=_sentinel)
+    sub.add_parser("migrate", help="apply database migrations").set_defaults(func=_migrate)
+    sub.add_parser("bootstrap", help="create demo users").set_defaults(func=_bootstrap)
+
+    cu = sub.add_parser("create-user", help="create a user")
+    cu.add_argument("username")
+    cu.add_argument("--role", choices=["viewer", "responder", "approver", "admin"], required=True)
+    cu.add_argument("--display-name")
+    cu.set_defaults(func=_create_user_cmd)
+
+    sub.add_parser("verify-audit", help="verify the audit hash chain").set_defaults(func=_verify_audit)
+    o = sub.add_parser("openapi", help="export the OpenAPI document")
+    o.add_argument("--out", default="openapi.json")
+    o.set_defaults(func=_openapi)
+
+    args = p.parse_args(argv)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
