@@ -19,7 +19,7 @@ Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit 
 | 7 | RAG knowledge + validated memory | ✅ Demonstrated |
 | 8 | Sentinel anomaly detection + MLflow | ✅ Integration-tested, demonstrated live (one false alarm found and fixed) |
 | 9 | RCA + Hypothesis Tribunal | 🟡 Tribunal, Evidence Ledger, correlation done. **Remaining:** topology/blast radius, cross-service incident grouping, Change Intelligence API |
-| 10 | Remediation engine (Warden) | ⏭️ **Next.** Nothing implemented yet (`aegis warden` CLI entry points at a module that does not exist) |
+| 10 | Remediation engine (Warden) | ✅ Integration-tested (planner, RCI, pre-flight, digest-bound approval, LangGraph interrupt/resume, Warden execution, recovery verification, reports). Live demonstration: see Phase 10 below |
 | 11 | Frontend pages on real APIs | ⬜ |
 | 12 | Proving Ground scenarios + benchmarks | 🟡 Seeded fixture generator exists; scenario catalogue/runner/report remain |
 | 13 | Docker/K8s/Helm | 🟡 Images + Compose done; Helm/kind remain |
@@ -62,12 +62,37 @@ Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit 
   step + drop flagged as drift up) → fixed (direction-aware floor, per-signal pool floor 0.25) + regression test.
   _The running `aegis-sentinel-1` container still has the pre-fix image until the next rebuild._
 
+### Phase 10 — remediation (`backend/src/aegis/remediation/`, `warden/`, `api/routers/actions.py`, `docs/remediation.md`)
+
+* Catalogue + strict params; policy in Python and Rego (OPA 1.5.1, `opa test` 6/6), both must allow, fail closed.
+* Warden service (`aegis warden`, port 8100): token auth, pre-flight (6 checks + state digest), execute (re-validate,
+  policy with approvals, state-digest binding, per-target lock, timeout), rollback, audit chain. Executors: dryrun,
+  compose (labelled local simulation via Meridian `/admin/restart`), kubernetes.
+* Remediation Planning agent (`planner.py`): `Literal` action schema, deterministic sanitiser (component-scoped,
+  allowlisted namespace/service, unknown citations removed), offline fault→action baseline.
+* RCI (`rci.py`): five weighted, explained components (diagnosis, fit, risk, pre-flight, history).
+* Remediation graph (`graph.py`): plan → preflight → `interrupt()` → execute → verify → report; thread id stored on
+  proposals (migration 0003); resumed by the worker's `approval` job; redelivered decisions ignored.
+* Approval API: tier roles (LOW responder, MEDIUM approver, HIGH admin + authorise_high + reason), TTL,
+  action digest, audit; re-run pre-flight; reject; rollback; reports; Warden health.
+* Recovery verification (`verify.py`): re-collects the action's `fixes` signals into the Evidence Ledger, judges
+  the post-settle window against the pre-incident baseline (verified / failed / inconclusive).
+* Reporting agent (`report.py`): deterministic facts + narrative with evidence keys grounded to the ledger.
+* Worker: jobs run concurrently (bounded by `AEGIS_WORKER_CONCURRENCY`); remediation planned automatically after a
+  root cause (`AEGIS_AUTO_PLAN_REMEDIATION`). **Bug found live and fixed:** redis-py 8's default 5 s socket timeout
+  raced the 5 s blocking read and crash-looped the idle worker (28 restarts); now 30 s, and Redis errors in the
+  loop are survived. Worker/Sentinel got heartbeat health checks (they had inherited the API's HTTP probe and were
+  reported unhealthy); Warden has an HTTP health check.
+* Tests: `tests/unit/test_remediation_engine.py` (11), `tests/integration/test_remediation.py` (4: approved restart
+  → executed → verified → resolved → report, with role/digest/double-approval refusals and audit order; failed
+  recovery → escalated → rollback; rejection executes nothing; Warden unreachable → escalated, nothing cleared).
+
 ## Tests (all actually run)
 
 | Date | Suite | Result |
 |---|---|---|
-| 2026-12-09 | Backend unit + integration, `uv run pytest` (Postgres + Redis) | **140 passed** |
-| 2026-12-09 | ruff check, ruff format, mypy --strict (87 files) | Clean |
+| 2026-12-09 | Backend unit + integration, `uv run pytest` (Postgres + Redis + OPA) | **186 passed** (after Phase 10) |
+| 2026-12-09 | ruff check, ruff format, mypy --strict on `src` (102 files) | Clean. `mypy tests` is not clean (≈38 typing errors in test files, pre-existing style); not enforced |
 | 2026-12-09 | Frontend (Phase 2): Vitest — 3 test files | Passed at Phase 2 commit; not re-run since (no frontend changes) |
 | 2026-12-09 | `aegis eval retrieval` (Qdrant + bge) | See docs/evaluation/retrieval.md |
 | 2026-12-09 | `aegis eval anomaly --nab`, `--full-nab`, `--stl-parity` | Complete; see docs/evaluation/anomaly-detection.md |

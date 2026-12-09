@@ -154,10 +154,10 @@ async def _services(backend: TelemetryBackend, now: datetime) -> list[tuple[str,
 
 async def _raise(alert: AlertEvent) -> str | None:
     async with session_scope() as db:
-        inc, created = await ingest_alert(db, alert)
+        inc, created, reinvestigate = await ingest_alert(db, alert)
         key = inc.key if inc else None
-    if created and key:
-        await enqueue_job("investigate", {"incident": key})
+    if (created or reinvestigate) and key:
+        await enqueue_job("investigate", {"incident": key, "rerun": reinvestigate})
     return key
 
 

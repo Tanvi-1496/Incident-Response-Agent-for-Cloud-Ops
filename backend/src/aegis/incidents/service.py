@@ -140,10 +140,15 @@ async def acknowledge(
     return incident
 
 
-async def ingest_alert(session: AsyncSession, alert: AlertEvent) -> tuple[Incident | None, bool]:
+MAX_AUTO_REINVESTIGATIONS = 2
+
+
+async def ingest_alert(session: AsyncSession, alert: AlertEvent) -> tuple[Incident | None, bool, bool]:
     """Store an alert and attach it to an incident.
 
-    Returns ``(incident, created)``. Resolved alerts are stored and attached but never open incidents.
+    Returns ``(incident, created, reinvestigate)``. ``reinvestigate`` is true when a new kind of alert joined an
+    escalated incident: that is new evidence, so the incident goes back to investigating (at most
+    ``MAX_AUTO_REINVESTIGATIONS`` times; after that a human decides). Resolved alerts are stored and attached but never open incidents.
     Deduplication: an open incident with the same fingerprint, or on the same service within the dedup
     window, absorbs the alert (grouping). Severity escalates to the most severe attached alert.
     """
@@ -203,12 +208,46 @@ async def ingest_alert(session: AsyncSession, alert: AlertEvent) -> tuple[Incide
             f"{alert.alertname} ({alert.status}) grouped: {reason}",
             {"alertname": alert.alertname, "status": alert.status, "fingerprint": alert.fingerprint},
         )
+        reinvestigate = False
+        if alert.status == "firing" and existing.status == Status.ESCALATED.value:
+            await session.flush()  # assigns row.id so the new alert can be excluded below
+            seen = set(
+                (
+                    await session.execute(
+                        select(Alert.alertname).where(Alert.incident_id == existing.id, Alert.id != row.id)
+                    )
+                ).scalars()
+            )
+            done = (
+                await session.execute(
+                    select(func.count(IncidentEvent.id)).where(
+                        IncidentEvent.incident_id == existing.id, IncidentEvent.kind == "reinvestigation_auto"
+                    )
+                )
+            ).scalar_one()
+            if alert.alertname not in seen and done < MAX_AUTO_REINVESTIGATIONS:
+                await record_event(
+                    session,
+                    existing,
+                    "reinvestigation_auto",
+                    "ingestion",
+                    f"New signal {alert.alertname} joined an escalated incident; investigating again",
+                    {"alertname": alert.alertname, "attempt": done + 1},
+                )
+                await transition(
+                    session,
+                    existing,
+                    Status.INVESTIGATING,
+                    actor="aegis",
+                    reason=f"new alert {alert.alertname}",
+                )
+                reinvestigate = True
         await session.flush()
-        return existing, False
+        return existing, False, reinvestigate
 
     if alert.status != "firing":
         await session.flush()
-        return None, False
+        return None, False, False
 
     seq = (await session.execute(select(incident_seq.next_value()))).scalar_one()
     incident = Incident(
@@ -253,7 +292,7 @@ async def ingest_alert(session: AsyncSession, alert: AlertEvent) -> tuple[Incide
         },
     )
     log.info("incident.created", incident=incident.key, service=incident.service, alertname=alert.alertname)
-    return incident, True
+    return incident, True, False
 
 
 async def count_open(session: AsyncSession) -> int:

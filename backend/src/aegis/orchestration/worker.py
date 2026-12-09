@@ -16,16 +16,18 @@ import os
 import signal
 import socket
 import uuid
+from datetime import timedelta
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import func, select
 
+from aegis.core.clock import utcnow
 from aegis.core.config import get_settings
 from aegis.core.heartbeat import beat
 from aegis.core.logging import configure_logging, get_logger
-from aegis.db.models import Incident
+from aegis.db.models import Alert, Incident
 from aegis.db.session import dispose_engine, session_scope
 from aegis.events.bus import JOBS_GROUP, JOBS_STREAM, close_redis, enqueue_job, ensure_job_group, get_redis
 from aegis.incidents import service
@@ -93,6 +95,29 @@ async def _fail(incident_key: str, reason: str) -> None:
             await service.record_event(db, inc, "investigation_failed", "aegis", reason)
 
 
+async def _settle(incident_key: str) -> None:
+    """Let the evidence window mature before investigating.
+
+    Detection can be fast (the Sentinel alarms within a minute of onset); an investigation started then sees a
+    handful of post-onset points, too few for its significance tests (observed live: p95 latency 6 ms → 1.1 s
+    judged "normal" on four points). Wait until the first alert is ``investigation_settle_s`` old."""
+    s = get_settings()
+    async with session_scope() as db:
+        first = (
+            await db.execute(
+                select(func.min(Alert.starts_at))
+                .join(Incident, Incident.id == Alert.incident_id)
+                .where(Incident.key == incident_key)
+            )
+        ).scalar()
+    if first is None:
+        return
+    wait = (first + timedelta(seconds=s.investigation_settle_s) - utcnow()).total_seconds()
+    if wait > 0:
+        log.info("worker.settling", incident=incident_key, wait_s=round(wait))
+        await asyncio.sleep(min(wait, s.investigation_settle_s))
+
+
 async def handle_job(inv: Investigator, kind: str, payload: dict[str, Any]) -> None:
     s = get_settings()
     if kind == "investigate":
@@ -103,6 +128,7 @@ async def handle_job(inv: Investigator, kind: str, payload: dict[str, Any]) -> N
             log.info("worker.investigation_already_running", incident=key)
             return
         try:
+            await _settle(key)
             result = await asyncio.wait_for(
                 inv.investigate(key, bool(payload.get("rerun"))), timeout=s.investigation_timeout_s
             )

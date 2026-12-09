@@ -308,10 +308,16 @@ async def conclude_node(state: InvestigationState) -> dict[str, Any]:
             )
             outcome = "root_cause_identified"
         else:
+            unmet = []
+            if top.status != "survived":
+                unmet.append(f"the Tribunal left it {top.status}")
+            if top.confidence < s.confidence_threshold:
+                unmet.append(f"confidence below the {s.confidence_threshold:.0%} bar")
+            if top.relation != "supported_cause":
+                unmet.append("supported by one kind of evidence only (correlation)")
             why = (
-                f"leading hypothesis {top.label} at {top.confidence:.0%}"
-                + ("" if top.relation == "supported_cause" else ", correlation only")
-                + f"; below the {s.confidence_threshold:.0%} bar for an automated conclusion"
+                f"leading hypothesis {top.label} at {top.confidence:.0%} is not conclusive: "
+                + "; ".join(unmet)
             )
             await _move(db, inc, Status.ESCALATED, why)
             outcome = "escalated"

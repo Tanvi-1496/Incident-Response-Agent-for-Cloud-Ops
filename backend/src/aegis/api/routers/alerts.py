@@ -30,14 +30,19 @@ class IngestResult(BaseModel):
 async def _ingest(session: AsyncSession, alerts: list[AlertEvent]) -> IngestResult:
     created: list[str] = []
     updated: list[str] = []
+    again: list[str] = []
     for a in alerts:
-        inc, is_new = await ingest_alert(session, a)
+        inc, is_new, reinvestigate = await ingest_alert(session, a)
         if inc is None:
             continue
         (created if is_new else updated).append(inc.key)
+        if reinvestigate:
+            again.append(inc.key)
     await session.commit()
     for key in created:
         await enqueue_job("investigate", {"incident": key})
+    for key in again:
+        await enqueue_job("investigate", {"incident": key, "rerun": True})
     return IngestResult(
         received=len(alerts), incidents_created=created, incidents_updated=sorted(set(updated))
     )
