@@ -14,6 +14,7 @@ from aegis.db.session import session_scope
 from aegis.events.bus import get_redis
 from aegis.sentinel.service import STATE_KEY, run_cycle
 from aegis.telemetry.catalogue import QueryTemplate
+from aegis.telemetry.reference import load as load_reference
 
 pytestmark = pytest.mark.integration
 T0 = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
@@ -58,6 +59,10 @@ async def test_sentinel_opens_and_resolves_an_incident(db: None) -> None:
     tel = FakeTelemetry()
     quiet = await run_cycle(tel, now=T0 + timedelta(minutes=79))
     assert quiet["services"] == 1 and quiet["anomalies"] == [] and quiet["errors"] == []
+    # A quiet service gets a stored reference baseline per watched signal (used when incidents run back to back).
+    assert "orders:error_ratio" in quiet["references"]
+    ref = await load_reference(get_redis(), "orders", "error_ratio")
+    assert ref is not None and ref.n == 240 and ref.median == pytest.approx(0.005, abs=0.0005)
 
     hit = await run_cycle(tel, now=T0 + timedelta(minutes=81))
     assert [a["field"] for a in hit["anomalies"]] == ["orders:error_ratio"]

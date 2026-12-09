@@ -66,6 +66,8 @@ class IncidentContext(BaseModel):
     namespace: str | None = None
     detected_at: datetime | None = None
     alerts: list[AlertView] = Field(default_factory=list)
+    # service -> the services it calls, directly or indirectly (stored topology snapshot; empty when none)
+    dependencies: dict[str, list[str]] = Field(default_factory=dict)
 
 
 def untrusted_json(label: str, value: Any) -> str:

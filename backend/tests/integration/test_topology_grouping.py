@@ -138,3 +138,36 @@ async def test_topology_and_blast_radius_api(db: None) -> None:
         assert br["dependencies"] == []
         denied = await c.post("/api/v1/topology/refresh", headers=h)
         assert denied.status_code == 403
+
+
+async def test_disturbed_windows_cover_own_and_upstream_incidents(db: None) -> None:
+    """Baselines skip earlier incidents on the service and on what it depends on, not on its callers."""
+    from aegis.incidents.lifecycle import Status
+    from aegis.incidents.service import transition
+    from aegis.telemetry.disturbance import LEAD, SETTLE, disturbed_windows
+
+    await _snapshot()
+    inv, _ = await _alert("inventory", "DatabasePoolSaturated")
+    assert inv is not None
+    async with session_scope() as s:
+        row = await s.get(Incident, inv.id)
+        assert row is not None
+        for to in (Status.TRIAGED, Status.ESCALATED, Status.RESOLVED):
+            await transition(s, row, to, actor="test", reason="test")
+        resolved = row.resolved_at
+        detected = row.detected_at
+    assert resolved is not None
+    now = utcnow()
+    async with session_scope() as s:
+        # orders depends on inventory: inventory's incident disturbed orders too.
+        w_orders = await disturbed_windows(s, "orders", now - timedelta(hours=1), now)
+        # gateway is a caller of orders, not a dependency: it does not disturb inventory's baseline.
+        w_inv = await disturbed_windows(s, "inventory", now - timedelta(hours=1), now)
+        w_pay = await disturbed_windows(s, "payments", now - timedelta(hours=1), now)
+        w_self = await disturbed_windows(
+            s, "inventory", now - timedelta(hours=1), now, exclude_incident=inv.id
+        )
+    assert len(w_orders) == 1 and w_orders == w_inv
+    a, b = w_inv[0]
+    assert a <= (detected - LEAD).timestamp() + 1 and b == pytest.approx((resolved + SETTLE).timestamp())
+    assert w_pay == [] and w_self == []

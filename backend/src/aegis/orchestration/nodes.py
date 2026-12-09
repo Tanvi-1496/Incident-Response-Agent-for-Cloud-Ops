@@ -10,10 +10,10 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from aegis.agents.context import AlertView, IncidentContext
+from aegis.agents.context import AlertView, IncidentContext, services_in
 from aegis.agents.correlation import CorrelationReport, correlate
 from aegis.agents.findings import SpecialistOutput, enforce_citations
-from aegis.agents.rca import RCAOutput, enforce_rca_citations, heuristic_rca, rca_request
+from aegis.agents.rca import RCAOutput, enforce_rca_citations, fold_consequences, heuristic_rca, rca_request
 from aegis.agents.specialists import SPECIALISTS
 from aegis.agents.triage import TriageOutput, triage_request
 from aegis.core.clock import utcnow
@@ -79,6 +79,13 @@ async def load_context(state: InvestigationState) -> dict[str, Any]:
                 for a in alerts[:50]
             ],
         )
+        from aegis.topology.service import latest
+
+        snap = await latest(db)
+        if snap is not None:
+            ctx.dependencies = {
+                svc: list(snap[0].dependencies(svc)) for svc in services_in(ctx) if snap[0].dependencies(svc)
+            }
         firing = [a.starts_at for a in alerts if a.status == "firing"] or [a.starts_at for a in alerts]
         anchor: datetime = min(firing) if firing else inc.detected_at
     # Alerts fire after a "for:" delay; the fault usually starts a little earlier.
@@ -224,6 +231,7 @@ async def rca_node(state: InvestigationState) -> dict[str, Any]:
         except (ProviderUnavailable, ValueError) as e:
             out = heuristic_rca(ctx, triage, outputs, corr, evidence)
             provider = f"heuristic ({type(e).__name__})"
+        out = fold_consequences(out, ctx.dependencies)
         ids: dict[str, str] = {}
         async with session_scope() as db:
             inc = await db.get(Incident, uuid.UUID(ctx.incident_id))

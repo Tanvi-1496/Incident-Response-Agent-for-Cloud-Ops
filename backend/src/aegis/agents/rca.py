@@ -6,6 +6,7 @@ until evidence from independent sources agrees; only then may it be ``supported_
 
 from __future__ import annotations
 
+import json
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -223,6 +224,8 @@ def rca_request(
         + untrusted_json("specialist_findings", {k: v.model_dump() for k, v in outputs.items()})
         + "\n\n"
         + untrusted_json("evidence", [e.brief() for e in evidence])
+        + "\n\nService dependencies from the traced topology (service -> what it calls): "
+        + (json.dumps(ctx.dependencies, sort_keys=True) if ctx.dependencies else "none recorded")
     )
     return LLMRequest(
         agent="rca",
@@ -234,6 +237,62 @@ def rca_request(
         heuristic=lambda: heuristic_rca(ctx, triage, outputs, corr, evidence),
         incident_id=ctx.incident_id,
     )
+
+
+def fold_consequences(out: RCAOutput, dependencies: dict[str, list[str]]) -> RCAOutput:
+    """Fold "failing dependency X" into the cause when X itself depends on that cause's component.
+
+    Measured live: an inventory pool leak made gateway see orders failing, so the RCA proposed both
+    "pool exhaustion in inventory" and "failing dependency orders". Both passed their Tribunal tests (orders
+    *was* failing), the belief split 45 % / 43 % and the incident escalated. Orders failing is the path the
+    fault took, not a rival cause: per the stored topology orders depends on inventory. Deterministic, applied
+    to LLM and heuristic output alike. Only a *supported*, specific mechanism absorbs a dependency hypothesis;
+    the folded hypothesis is named in the cause's reasoning and the summary, and its evidence stays in the
+    Ledger. The freed belief is redistributed so the total is unchanged."""
+    causes = [
+        h
+        for h in out.hypotheses
+        if h.relation == "supported_cause"
+        and h.fault_class not in SYMPTOM_CLASSES
+        and h.fault_class not in ("dependency_failure", "unknown")
+    ]
+    if not causes:
+        return out
+    kept: list[HypothesisDraft] = []
+    folded: dict[int, list[str]] = {}
+    for h in out.hypotheses:
+        cause = next(
+            (
+                c
+                for c in causes
+                if h.fault_class == "dependency_failure"
+                and c.component != h.component
+                and c.component in dependencies.get(h.component, [])
+            ),
+            None,
+        )
+        if cause is None:
+            kept.append(h)
+        else:
+            folded.setdefault(id(cause), []).append(h.component)
+    if not folded:
+        return out
+    total = sum(h.prior for h in out.hypotheses)
+    left = sum(h.prior for h in kept) or 1.0
+    hyps = []
+    for h in kept:
+        upd: dict[str, object] = {"prior": round(h.prior * total / left, 3)}
+        if id(h) in folded:
+            via = ", ".join(sorted(set(folded[id(h)])))
+            upd["reasoning"] = (
+                f"{h.reasoning} Downstream failures in {via} follow from this: per the topology "
+                f"{via} depend(s) on {h.component}, so they are its consequence, not a rival cause."
+            )[:900]
+        hyps.append(h.model_copy(update=upd))
+    hyps.sort(key=lambda h: -h.prior)
+    names = sorted({c for cs in folded.values() for c in cs})
+    note = f" Folded {len(out.hypotheses) - len(kept)} dependency hypothesis(es) ({', '.join(names)}) into the cause they depend on."
+    return out.model_copy(update={"hypotheses": hyps, "summary": (out.summary + note)[:600]})
 
 
 def enforce_rca_citations(out: RCAOutput, valid: set[str]) -> RCAOutput:

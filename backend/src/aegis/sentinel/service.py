@@ -29,10 +29,16 @@ from aegis.incidents.service import ingest_alert
 from aegis.sentinel.detectors import Drift, Ensemble, alarms, ensemble_for
 from aegis.telemetry.backends import TelemetryBackend, TelemetryUnavailable, get_backend
 from aegis.telemetry.catalogue import get_template
+from aegis.telemetry.disturbance import Window, disturbed_windows, undisturbed
+from aegis.telemetry.reference import Reference, robust
+from aegis.telemetry.reference import load as load_reference
+from aegis.telemetry.reference import save as save_reference
+from aegis.telemetry.reference import summarise as summarise_reference
 from aegis.telemetry.summarise import ABS_FLOOR
 
 log = get_logger(__name__)
 STATE_KEY = "aegis:sentinel:state"
+REFERENCE_REFRESH_S = 300
 
 
 @dataclass(frozen=True)
@@ -109,6 +115,8 @@ def still_anomalous(
     threshold: float,
     persistence: int,
     floor: float | None = None,
+    saturation: float | None = None,
+    reference: Reference | None = None,
 ) -> bool:
     """Is an open anomaly still going? Judged against the baseline frozen *before* it began.
 
@@ -118,10 +126,14 @@ def still_anomalous(
     """
     before = np.array([v for t, v in points if t < since and np.isfinite(v)][-120:], dtype=float)
     recent = np.array([v for t, v in points if t >= since and np.isfinite(v)][-persistence:], dtype=float)
-    if len(before) < 20 or len(recent) < persistence:
+    if len(recent) < persistence:
         return True  # not enough data to call it over; keep it open
-    med = float(np.median(before))
-    scale = max(float(np.median(np.abs(before - med))) * 1.4826, abs(med) * 0.01, 1e-9)
+    if len(before) >= 20:
+        med, scale = robust(before)
+    elif reference is not None:  # no usable history before the onset: the stored undisturbed summary
+        med, scale = reference.median, reference.scale
+    else:
+        return True
     floor = ABS_FLOOR.get(unit, 0.0) if floor is None else floor
     dev = recent - med
     if worse_when == "higher":
@@ -130,7 +142,47 @@ def still_anomalous(
         out = (-dev > threshold * scale) & (-dev >= floor)
     else:
         out = (np.abs(dev) > threshold * scale) & (np.abs(dev) >= floor)
+    if saturation is not None and worse_when == "higher":
+        # A bounded resource at capacity is anomalous whatever the band says (a pool steady at 4 of 5 that
+        # reaches 5 of 5 moves less than the practical floor, yet requests now queue for a connection).
+        out = out | (recent >= saturation)
     return bool(out.all())
+
+
+def confirmed_against_undisturbed(
+    points: list[list[float]],
+    since: float,
+    windows: list[Window],
+    unit: str,
+    worse_when: str,
+    *,
+    threshold: float,
+    persistence: int,
+    floor: float | None = None,
+    saturation: float | None = None,
+    reference: Reference | None = None,
+) -> bool:
+    """Is a new detection still anomalous against a baseline with other incidents' windows removed?
+
+    The detectors' adaptive baselines learn whatever the lookback held, including an earlier fault or the
+    restart that fixed it. Before opening an incident, the newest points are compared with the undisturbed
+    points before the onset, or, when there are too few, with the stored reference baseline. With neither it
+    cannot judge, and the detection stands: a missed incident costs more than a false alarm the Tribunal can
+    refute."""
+    if not windows:
+        return True
+    kept = [p for p in points if p[0] >= since or not any(a <= p[0] < b for a, b in windows)]
+    return still_anomalous(
+        kept,
+        since,
+        unit,
+        worse_when,
+        threshold=threshold,
+        persistence=persistence,
+        floor=floor,
+        saturation=saturation,
+        reference=reference,
+    )
 
 
 def _fmt(v: float | None, unit: str) -> str:
@@ -168,7 +220,7 @@ async def run_cycle(backend: TelemetryBackend | None = None, now: datetime | Non
     now = now or utcnow()
     r = get_redis()
     start = now - timedelta(minutes=s.sentinel_lookback_minutes)
-    summary: dict[str, Any] = {"services": 0, "anomalies": [], "resolved": [], "errors": []}
+    summary: dict[str, Any] = {"services": 0, "anomalies": [], "resolved": [], "suppressed": [], "errors": []}
     try:
         services = await _services(backend, now)
     except TelemetryUnavailable as e:
@@ -176,6 +228,14 @@ async def run_cycle(backend: TelemetryBackend | None = None, now: datetime | Non
         return summary
     summary["services"] = len(services)
     for svc, ns in services:
+        windows: list[Window] | None = None  # loaded on the first new detection for this service
+        # Refresh this service's reference baselines at most every REFERENCE_REFRESH_S (Redis-throttled).
+        refresh_refs = bool(
+            await r.set(f"aegis:baseline:refresh:{svc}", "1", ex=REFERENCE_REFRESH_S, nx=True)
+        )
+        if refresh_refs:
+            async with session_scope() as db:
+                windows = await disturbed_windows(db, svc, start, now)
         for w in WATCHES:
             t = get_template(w.template)
             field = f"{svc}:{w.template}"
@@ -198,10 +258,16 @@ async def run_cycle(backend: TelemetryBackend | None = None, now: datetime | Non
                 drift=w.drift,
                 floor=w.floor,
             )
+            if refresh_refs and windows is not None:
+                ref_new = summarise_reference(undisturbed(series[0]["points"], windows))
+                if ref_new is not None:
+                    await save_reference(r, svc, w.template, ref_new)
+                    summary.setdefault("references", []).append(field)
             prev_raw = await r.hget(STATE_KEY, field)
             prev: dict[str, Any] | None = json.loads(prev_raw) if prev_raw else None
             if prev is not None and not a.anomalous:
                 # Detectors have adapted to the fault; ask the frozen pre-onset baseline instead.
+                ref = await load_reference(r, svc, w.template)
                 a.anomalous = still_anomalous(
                     series[0]["points"],
                     datetime.fromisoformat(prev["since"]).timestamp(),
@@ -210,7 +276,34 @@ async def run_cycle(backend: TelemetryBackend | None = None, now: datetime | Non
                     threshold=s.sentinel_threshold,
                     persistence=s.sentinel_persistence,
                     floor=w.floor,
+                    saturation=t.saturation,
+                    reference=ref,
                 )
+            if a.anomalous and prev is None and a.since is not None:
+                if windows is None:
+                    async with session_scope() as db:
+                        windows = await disturbed_windows(db, svc, start, now)
+                if not confirmed_against_undisturbed(
+                    series[0]["points"],
+                    a.since,
+                    windows,
+                    t.unit,
+                    t.worse_when,
+                    threshold=s.sentinel_threshold,
+                    persistence=s.sentinel_persistence,
+                    floor=w.floor,
+                    saturation=t.saturation,
+                    reference=await load_reference(r, svc, w.template),
+                ):
+                    log.info(
+                        "sentinel.suppressed",
+                        field=field,
+                        value=a.value,
+                        expected=a.expected,
+                        reason="normal against the undisturbed baseline",
+                    )
+                    summary["suppressed"].append(field)
+                    continue
             labels = {"signal": w.template, "detector": a.detector or "", "source": "sentinel"}
             if a.anomalous:
                 since = datetime.fromtimestamp(a.since or now.timestamp(), UTC)
