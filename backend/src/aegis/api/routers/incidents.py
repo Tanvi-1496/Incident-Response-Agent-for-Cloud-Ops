@@ -38,6 +38,7 @@ async def list_incidents(
     state: Literal["open", "closed", "all"] = "all",
     severity: list[str] | None = Query(default=None),
     service_name: str | None = Query(default=None, alias="service"),
+    fault_class: str | None = Query(default=None, max_length=64),
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
@@ -55,6 +56,8 @@ async def list_incidents(
         stmt = stmt.where(Incident.severity.in_(severity))
     if service_name:
         stmt = stmt.where(Incident.service == service_name)
+    if fault_class:
+        stmt = stmt.where(Incident.fault_class == fault_class)
     if q:
         like = f"%{q}%"
         stmt = stmt.where(

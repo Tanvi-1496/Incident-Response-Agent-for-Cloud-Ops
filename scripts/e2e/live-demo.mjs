@@ -156,6 +156,20 @@ try {
   );
   check(`exactly one ${SERVICE} incident for the fault`, mine.length === 1, mine.map((i) => i.key).join(", "));
 
+  // Topology grouping (Jaeger dependency graph): a symptom alert on a service that depends on SERVICE either
+  // joins this incident or, if its incident opened first, is linked to it. Passes only if it was exercised.
+  const events = await get(`/incidents/${inc.key}/events`);
+  const viaTopology = events.filter((e) => e.kind === "alert_grouped" && e.summary.includes("topology"));
+  const linked = events.filter((e) => e.kind === "linked_incident").map((e) => e.payload.incident);
+  const others = (await get("/incidents?state=all&limit=50")).items.filter(
+    (i) => i.service !== SERVICE && new Date(i.detected_at) >= started,
+  );
+  const unlinked = others.filter((o) => !linked.includes(o.key));
+  check("topology grouping: downstream symptoms joined or linked, none left separate",
+    (viaTopology.length > 0 || linked.length > 0) && unlinked.length === 0,
+    `${viaTopology.length} grouped by topology [${viaTopology.map((e) => e.summary.split(" grouped")[0]).join("; ")}], ` +
+    `linked ${linked.join(", ") || "none"}, unlinked ${unlinked.map((o) => `${o.key}/${o.service}`).join(", ") || "none"}`);
+
   // Command Center and Agents pages show this incident from stored records.
   await desktop.goto(`${UI}/`);
   await desktop.getByText("Recovery verified").waitFor();
@@ -188,7 +202,7 @@ try {
   // Same signed-in page (the session lives in sessionStorage), resized to a phone.
   const mobile = desktop;
   await mobile.setViewportSize({ width: 390, height: 844 });
-  for (const [name, path] of [["command-center", "/"], ["agents", `/agents?incident=${inc.key}`], ["incidents", "/incidents"], ["workspace", `/incidents/${inc.key}`], ["approvals", "/approvals"], ["report", `/incidents/${inc.key}/report`]]) {
+  for (const [name, path] of [["command-center", "/"], ["agents", `/agents?incident=${inc.key}`], ["incidents", "/incidents"], ["workspace", `/incidents/${inc.key}`], ["approvals", "/approvals"], ["report", `/incidents/${inc.key}/report`], ["history", "/history"], ["rca", "/rca"], ["settings", "/settings"]]) {
     await mobile.goto(`${UI}${path}`);
     await mobile.waitForTimeout(2500);
     const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

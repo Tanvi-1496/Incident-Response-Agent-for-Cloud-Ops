@@ -314,3 +314,173 @@ export interface BlastRadius {
   dependants: Impacted[];
   dependencies: Impacted[];
 }
+
+export interface HypothesisRow {
+  incident: string;
+  incident_title: string;
+  incident_status: string;
+  label: string;
+  title: string;
+  fault_class: string;
+  component: string;
+  status: string;
+  relation: string;
+  prior: number;
+  confidence: number;
+  is_root_cause: boolean;
+  tests: { template: string; outcome: string; evidence: string | null }[];
+}
+
+export interface RcaSummary {
+  hypotheses: number;
+  incidents: number;
+  faults: { fault_class: string; hypotheses: number; by_status: Record<string, number>; named_root_cause: number; operator: Record<string, number> }[];
+  tests: { template: string; runs: number; by_outcome: Record<string, number> }[];
+}
+
+export interface ActionPolicy {
+  name: string;
+  title: string;
+  tier: string;
+  required_role: string | null;
+  description: string;
+  side_effects: string;
+  reversible: boolean;
+  fixes: string[];
+  params_schema: { properties?: Record<string, { type?: string; minimum?: number; maximum?: number; description?: string }> };
+}
+
+export interface Policies {
+  actions: ActionPolicy[];
+  approval_ttl_minutes: number;
+  high_risk_rules: string[];
+  namespaces: string[];
+  services: string[];
+  executor: string;
+  opa_enforced: boolean;
+  auto_plan_remediation: boolean;
+  recovery_window_s: number;
+  guarantees: string[];
+}
+
+export interface AuditRecord {
+  id: number;
+  ts: string;
+  actor: string;
+  action: string;
+  subject: string;
+  payload: Record<string, unknown>;
+  prev_hash: string;
+  hash: string;
+}
+
+export interface AuditVerify {
+  ok: boolean;
+  records: number;
+  first_break_id: number | null;
+  reason: string | null;
+  head: string | null;
+}
+
+export interface UserRow {
+  id: string;
+  username: string;
+  display_name: string;
+  role: string;
+  last_login_at?: string | null;
+}
+
+export interface SystemStatus {
+  version: string;
+  mode: string;
+  llm_provider: string;
+  llm_fallback: string[];
+  llm_models: Record<string, string>;
+  telemetry_backend: string;
+  kube_enabled: boolean;
+  dependencies: { name: string; url: string; status: string; detail: string | null }[];
+}
+
+// ---- telemetry explorer (read-only catalogue queries) ----
+export interface TelemetryTemplate {
+  name: string;
+  kind: "metric" | "log" | "trace";
+  source: "prometheus" | "loki" | "jaeger";
+  description: string;
+  params: string[];
+  unit: string;
+  worse_when: string;
+}
+
+export interface TraceSummary {
+  trace_id: string;
+  root: string | null;
+  duration_ms: number;
+  services: string[];
+  error_spans: unknown[];
+}
+
+export interface TelemetryResult {
+  template: string;
+  kind: TelemetryTemplate["kind"];
+  source: TelemetryTemplate["source"];
+  unit: string;
+  backend: string;
+  start: number;
+  end: number;
+  step_s: number;
+  result: {
+    type: "series" | "logs" | "traces";
+    series?: { labels: Record<string, string>; points: [number, number][] }[];
+    lines?: { ts: number; line: string; labels?: Record<string, string> }[];
+    traces?: TraceSummary[];
+    note?: string;
+  };
+}
+
+// ---- knowledge ----
+export interface KnowledgeCitation {
+  doc_id: string;
+  chunk_id: string;
+  title: string;
+  section: string;
+  path: string;
+  kind: string;
+  score: number;
+  snippet: string;
+  synthetic: boolean;
+  actions: string[];
+}
+
+export interface KnowledgeSearch {
+  mode: string;
+  index: { documents: number; chunks: number; embedder: string; reranker: string | null; store: string; collection: string };
+  results: KnowledgeCitation[];
+}
+
+export interface KnowledgeDocSummary {
+  id: string;
+  title: string;
+  kind: string;
+  synthetic: boolean;
+  services: string[];
+  fault_classes: string[];
+}
+
+export interface KnowledgeDoc extends KnowledgeDocSummary {
+  path: string;
+  actions: string[];
+  body: string;
+}
+
+export interface MemoryRow {
+  incident: string;
+  service: string | null;
+  fault_class: string;
+  root_cause: string;
+  resolution: string;
+  action_type: string | null;
+  action_succeeded: boolean | null;
+  confirmed_by: string | null;
+  created_at: string;
+}

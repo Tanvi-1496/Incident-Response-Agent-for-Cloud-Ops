@@ -45,6 +45,17 @@ def _migrated() -> None:
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cfg = Config(os.path.join(here, "alembic.ini"))
     cfg.set_main_option("script_location", os.path.join(here, "migrations"))
+    # Rows left by the previous run can block a downgrade (0002 narrows a column; refusing to truncate data is
+    # the right production behaviour), so the test database is emptied first.
+    import sqlalchemy as sa
+
+    url = sa.engine.make_url(TEST_DB)
+    if not (url.database or "").endswith("_test"):
+        raise RuntimeError(f"refusing to reset database {url.database!r}: test databases must end in _test")
+    engine = sa.create_engine(url.set(drivername="postgresql+psycopg"))
+    with engine.begin() as conn:
+        conn.execute(sa.text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
+    engine.dispose()
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")
 

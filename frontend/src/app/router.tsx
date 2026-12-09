@@ -3,7 +3,10 @@ import { AppShell } from "@/layout/AppShell";
 import { RequireAuth } from "./RequireAuth";
 import { LoginPage } from "@/pages/LoginPage";
 import { DesignGallery } from "@/pages/DesignGallery";
-import { PlannedPage } from "@/pages/PlannedPage";
+import { MetricsPage } from "@/pages/telemetry/MetricsPage";
+import { LogsPage } from "@/pages/telemetry/LogsPage";
+import { KnowledgePage } from "@/pages/KnowledgePage";
+import { AnalyticsPage } from "@/pages/AnalyticsPage";
 import { NotFound } from "@/pages/NotFound";
 import { IncidentsPage } from "@/pages/incidents/IncidentsPage";
 import { WorkspacePage } from "@/pages/workspace/WorkspacePage";
@@ -12,6 +15,9 @@ import { ApprovalsPage } from "@/pages/ApprovalsPage";
 import { CommandCenterPage } from "@/pages/CommandCenterPage";
 import { AgentsPage } from "@/pages/agents/AgentsPage";
 import { TopologyPage } from "@/pages/topology/TopologyPage";
+import { HistoryPage } from "@/pages/HistoryPage";
+import { RcaExplorerPage } from "@/pages/RcaExplorerPage";
+import { SettingsPage } from "@/pages/SettingsPage";
 
 export const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
@@ -27,15 +33,15 @@ export const router = createBrowserRouter([
       { path: "incidents/:key", element: <WorkspacePage /> },
       { path: "incidents/:key/report", element: <ReportPage /> },
       { path: "approvals", element: <ApprovalsPage /> },
-      { path: "rca", element: <PlannedPage title="RCA Explorer" phase={11} sources={["/rca/hypotheses"]} /> },
+      { path: "rca", element: <RcaExplorerPage /> },
       { path: "agents", element: <AgentsPage /> },
       { path: "topology", element: <TopologyPage /> },
-      { path: "metrics", element: <PlannedPage title="Metrics" phase={11} sources={["/telemetry/metrics/query"]} /> },
-      { path: "logs", element: <PlannedPage title="Logs" phase={11} sources={["/telemetry/logs/templates"]} /> },
-      { path: "history", element: <PlannedPage title="History" phase={11} sources={["/incidents/search"]} /> },
-      { path: "knowledge", element: <PlannedPage title="Knowledge" phase={11} sources={["/knowledge/search"]} /> },
-      { path: "analytics", element: <PlannedPage title="Analytics" phase={11} sources={["/analytics/summary"]} /> },
-      { path: "settings", element: <PlannedPage title="Settings & Policies" phase={11} sources={["/me", "/policies"]} /> },
+      { path: "metrics", element: <MetricsPage /> },
+      { path: "logs", element: <LogsPage /> },
+      { path: "history", element: <HistoryPage /> },
+      { path: "knowledge", element: <KnowledgePage /> },
+      { path: "analytics", element: <AnalyticsPage /> },
+      { path: "settings", element: <SettingsPage /> },
       { path: "design", element: <DesignGallery /> },
       { path: "*", element: <NotFound /> },
     ],

@@ -4,7 +4,13 @@ import { api } from "./client";
 import { stream } from "@/lib/sse";
 import type {
   Action, AgentRun, AnalyticsSummary, BlastRadius, DecisionGraph, Topology, Evidence, EvidenceDetail, Hypothesis, Incident, IncidentEvent, Page,
-  ReplayResult, Report,
+  ReplayResult, Report, HypothesisRow, RcaSummary, Policies, AuditRecord, AuditVerify, UserRow, SystemStatus,
+  TelemetryResult,
+  TelemetryTemplate,
+  KnowledgeDoc,
+  KnowledgeDocSummary,
+  KnowledgeSearch,
+  MemoryRow,
 } from "./types";
 
 export const qk = {
@@ -14,10 +20,35 @@ export const qk = {
   evidence: (ekey: string) => ["evidence", ekey] as const,
 };
 
-export function useIncidents(filter: { state?: "open" | "closed" | "all"; q?: string; status?: string[] }) {
+export function useIncidents(filter: {
+  state?: "open" | "closed" | "all"; q?: string; status?: string[]; severity?: string[]; fault_class?: string;
+}) {
   return useQuery({
     queryKey: qk.incidents(filter),
     queryFn: () => api<Page<Incident>>("/incidents", { query: { ...filter, limit: 200 } }),
+  });
+}
+
+export function useRcaHypotheses(f: { status?: string; fault_class?: string; root_cause_only?: boolean }) {
+  return useQuery({ queryKey: ["rca", "hypotheses", f], queryFn: () => api<HypothesisRow[]>("/rca/hypotheses", { query: { ...f, limit: 500 } }) });
+}
+export const useRcaSummary = () => useQuery({ queryKey: ["rca", "summary"], queryFn: () => api<RcaSummary>("/rca/summary") });
+export const usePolicies = () => useQuery({ queryKey: ["policies"], queryFn: () => api<Policies>("/policies"), staleTime: 300_000 });
+export const useSystemStatus = () =>
+  useQuery({ queryKey: ["system", "status"], queryFn: () => api<SystemStatus>("/system/status"), refetchInterval: 30_000 });
+export const useUsers = (enabled: boolean) => useQuery({ queryKey: ["users"], queryFn: () => api<UserRow[]>("/users"), enabled });
+export function useAudit(f: { action?: string; subject?: string }, enabled: boolean) {
+  return useQuery({ queryKey: ["audit", f], queryFn: () => api<AuditRecord[]>("/audit", { query: { ...f, limit: 200 } }), enabled });
+}
+export function useAuditVerify() {
+  return useMutation({ mutationFn: () => api<AuditVerify>("/audit/verify") });
+}
+export function useCreateUser() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (u: { username: string; display_name: string; role: string; password: string }) =>
+      api<UserRow>("/users", { method: "POST", body: u }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["users"] }),
   });
 }
 
@@ -105,6 +136,7 @@ export function useDecision(incidentKey: string) {
       void qc.invalidateQueries({ queryKey: ["approvals"] });
       void qc.invalidateQueries({ queryKey: ["analytics"] });
       void qc.invalidateQueries({ queryKey: ["topology"] });
+      void qc.invalidateQueries({ queryKey: ["rca"] });
       void qc.invalidateQueries({ queryKey: ["incidents"] });
     },
   });
@@ -139,6 +171,7 @@ export function useLiveInvalidation() {
       void qc.invalidateQueries({ queryKey: ["approvals"] });
       void qc.invalidateQueries({ queryKey: ["analytics"] });
       void qc.invalidateQueries({ queryKey: ["topology"] });
+      void qc.invalidateQueries({ queryKey: ["rca"] });
     };
     const unsubscribe = stream.subscribe((e) => {
       const key = (e.data.incident ?? e.data.key) as string | undefined;
@@ -150,4 +183,59 @@ export function useLiveInvalidation() {
       if (timer) clearTimeout(timer);
     };
   }, [qc]);
+}
+
+// ---- telemetry explorer ----
+export function useTelemetryCatalogue() {
+  return useQuery({ queryKey: ["telemetry", "catalogue"], queryFn: () => api<TelemetryTemplate[]>("/telemetry/catalogue"), staleTime: Infinity });
+}
+
+export function useTelemetryServices() {
+  return useQuery({ queryKey: ["telemetry", "services"], queryFn: () => api<string[]>("/telemetry/services"), staleTime: 60_000, retry: false });
+}
+
+export interface TelemetryParams {
+  template: string;
+  service: string;
+  minutes: number;
+  text?: string;
+}
+
+export function useTelemetryQuery(p: TelemetryParams | null, refetchMs = 30_000) {
+  return useQuery({
+    queryKey: ["telemetry", "query", p],
+    queryFn: () =>
+      api<TelemetryResult>("/telemetry/query", {
+        query: { template: p!.template, service: p!.service, minutes: String(p!.minutes), ...(p!.text ? { text: p!.text } : {}) },
+      }),
+    enabled: p !== null,
+    refetchInterval: refetchMs,
+    retry: false,
+  });
+}
+
+// ---- knowledge ----
+export function useKnowledgeSearch(q: string, kind: string) {
+  return useQuery({
+    queryKey: ["knowledge", "search", q, kind],
+    queryFn: () => api<KnowledgeSearch>("/knowledge/search", { query: { q, ...(kind ? { kind } : {}) } }),
+    enabled: q.length >= 2,
+    retry: false,
+  });
+}
+
+export function useKnowledgeDocs() {
+  return useQuery({ queryKey: ["knowledge", "docs"], queryFn: () => api<KnowledgeDocSummary[]>("/knowledge/documents"), retry: false });
+}
+
+export function useKnowledgeDoc(id: string | null) {
+  return useQuery({
+    queryKey: ["knowledge", "doc", id],
+    queryFn: () => api<KnowledgeDoc>(`/knowledge/documents/${encodeURIComponent(id!)}`),
+    enabled: id !== null,
+  });
+}
+
+export function useMemory() {
+  return useQuery({ queryKey: ["knowledge", "memory"], queryFn: () => api<MemoryRow[]>("/knowledge/memory") });
 }
