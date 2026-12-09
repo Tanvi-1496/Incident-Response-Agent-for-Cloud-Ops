@@ -71,4 +71,25 @@ describe("AgentsPage", () => {
     expect(await screen.findByText("7 nodes · 4 edges")).toBeInTheDocument();
     expect(screen.getByTestId("decision-graph")).toBeInTheDocument();
   });
+
+  it("requests nothing for an empty incident key while the incident list loads", async () => {
+    const urls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const u = String(input);
+      urls.push(u);
+      const body = u.includes("/decision-graph") ? graph : u.includes("/agents") ? [] : { items: [{ key: "INC-0012", status: "resolved" }], total: 1 };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    useAuth.getState().setSession("t", { id: "u", username: "vic", display_name: "Vic", role: "viewer" });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={["/agents"]}>
+          <AgentsPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("7 nodes · 4 edges")).toBeInTheDocument();
+    expect(urls.filter((u) => u.includes("/incidents//"))).toEqual([]);
+    expect(urls.some((u) => u.includes("/incidents/INC-0012/decision-graph"))).toBe(true);
+  });
 });

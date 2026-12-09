@@ -62,6 +62,19 @@ async def test_gemini_requests_json_schema_and_reads_usage() -> None:
     assert fake.kwargs["model"] == "m-fast"
     assert cfg.response_mime_type == "application/json" and cfg.response_json_schema == SCHEMA
     assert cfg.system_instruction == "be brief"
+    retry = cfg.http_options.retry_options
+    assert retry.attempts == 3 and set(retry.http_status_codes) == {408, 429, 500, 502, 503, 504}
+    assert cfg.http_options.timeout == 60_000
+
+
+def test_gemini_retry_attempts_are_configurable_and_bounded() -> None:
+    from pydantic import ValidationError
+
+    assert Settings(llm_http_attempts=1).llm_http_attempts == 1
+    with pytest.raises(ValidationError):
+        Settings(llm_http_attempts=0)
+    with pytest.raises(ValidationError):
+        Settings(llm_http_attempts=20)
 
 
 async def test_gemini_api_error_is_unavailable() -> None:
@@ -141,3 +154,73 @@ async def test_anthropic_refusal_is_unavailable() -> None:
     p._client = SimpleNamespace(messages=_FakeMessages("refusal"))  # type: ignore[assignment]
     with pytest.raises(ProviderUnavailable, match="refusal"):
         await p.complete(REQ, "claude-haiku-5-5", SCHEMA)
+
+
+class _FlakyGemini:
+    """A loopback stand-in for the Gemini REST endpoint: fails with the given statuses, then answers."""
+
+    def __init__(self, statuses: list[int]) -> None:
+        import http.server
+        import threading
+
+        self.statuses, self.calls = list(statuses), 0
+        outer = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                outer.calls += 1
+                self.rfile.read(int(self.headers.get("content-length", 0)))
+                code = outer.statuses.pop(0) if outer.statuses else 200
+                body = (
+                    {"error": {"code": code, "message": "nope", "status": "UNAVAILABLE"}}
+                    if code != 200
+                    else {
+                        "candidates": [
+                            {"content": {"role": "model", "parts": [{"text": '{"answer": "ok"}'}]}}
+                        ],
+                        "usageMetadata": {"promptTokenCount": 4, "candidatesTokenCount": 2},
+                    }
+                )
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *a: Any) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+
+def _real_gemini(url: str, attempts: int) -> GeminiProvider:
+    from google import genai
+    from google.genai import types
+
+    p = GeminiProvider(
+        Settings(gemini_api_key=SecretStr("test-key"), llm_http_attempts=attempts, llm_timeout_s=5)
+    )
+    p._client = genai.Client(api_key="test-key", http_options=types.HttpOptions(base_url=url))
+    return p
+
+
+async def test_gemini_retries_a_transient_503_then_succeeds() -> None:
+    srv = _FlakyGemini([503])
+    try:
+        c = await _real_gemini(srv.url, attempts=3).complete(REQ, "m-fast", SCHEMA)
+    finally:
+        srv.server.shutdown()
+    assert c.text == '{"answer": "ok"}' and srv.calls == 2
+
+
+async def test_gemini_does_not_retry_a_client_error() -> None:
+    srv = _FlakyGemini([400, 400, 400])
+    try:
+        with pytest.raises(ProviderUnavailable, match="Gemini API error 400"):
+            await _real_gemini(srv.url, attempts=3).complete(REQ, "m-fast", SCHEMA)
+    finally:
+        srv.server.shutdown()
+    assert srv.calls == 1

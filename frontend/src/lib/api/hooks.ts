@@ -81,7 +81,8 @@ export function useIncident(key: string) {
 }
 
 function usePart<T>(key: string, part: string) {
-  return useQuery({ queryKey: qk.part(key, part), queryFn: () => api<T>(`/incidents/${key}/${part}`) });
+  // No request until an incident is known (e.g. the Agents page while the incident list is still loading).
+  return useQuery({ queryKey: qk.part(key, part), queryFn: () => api<T>(`/incidents/${key}/${part}`), enabled: key !== "" });
 }
 
 export const useEvents = (key: string) => usePart<IncidentEvent[]>(key, "events");

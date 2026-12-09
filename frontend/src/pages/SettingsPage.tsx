@@ -28,7 +28,14 @@ function SystemTab() {
         <dt className="label-micro">Version</dt><dd className="font-mono">{s.version}</dd>
         <dt className="label-micro">Data mode</dt><dd><Badge tone={s.mode === "live" ? "neutral" : "copper"} mono>{s.mode.toUpperCase()}</Badge></dd>
         <dt className="label-micro">LLM provider</dt>
-        <dd className="font-mono">{s.llm_provider} → fallback {s.llm_fallback.join(" → ") || "none"}</dd>
+        <dd className="font-mono">
+          {s.llm_provider} → fallback {s.llm_fallback.join(" → ") || "none"}
+          {s.llm_effective_provider !== s.llm_provider && (
+            <span className="mt-1 block text-warning">
+              {s.llm_provider} is not configured (no API key): {s.llm_effective_provider} is answering
+            </span>
+          )}
+        </dd>
         <dt className="label-micro">Models</dt><dd className="font-mono">{Object.entries(s.llm_models).map(([k, v]) => `${k}: ${v}`).join(" · ")}</dd>
         <dt className="label-micro">Telemetry</dt><dd className="font-mono">{s.telemetry_backend}</dd>
         <dt className="label-micro">Kubernetes</dt><dd>{s.kube_enabled ? "enabled" : "not configured"}</dd>
@@ -37,7 +44,7 @@ function SystemTab() {
         {s.dependencies.map((d) => (
           <li key={d.name} className="flex items-center gap-2 py-1.5">
             <StatusGlyph status={d.status === "up" ? "healthy" : d.status === "disabled" ? "unknown" : "critical"} label={d.status} />
-            <span className="w-24 font-mono text-ink">{d.name}</span>
+            <span className="w-28 shrink-0 font-mono text-ink">{d.name}</span>
             <span className="text-ink-2">{d.status}</span>
             <span className="ml-auto font-mono text-micro text-ink-3">{d.detail}</span>
           </li>

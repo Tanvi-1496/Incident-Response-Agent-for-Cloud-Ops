@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     llm_model_fast: str = "gemini-3.8-flash"
     llm_model_strong: str = "gemini-pro-latest"
     llm_timeout_s: float = 60.0
+    # HTTP attempts per provider call for transient failures (408/429/5xx) before falling back; 1 = no retry.
+    llm_http_attempts: int = Field(default=3, ge=1, le=5)
     llm_temperature: float = 0.0
     llm_replay_dir: str = "fixtures/llm"
     llm_record: bool = False

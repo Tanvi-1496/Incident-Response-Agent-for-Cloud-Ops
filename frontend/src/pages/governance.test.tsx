@@ -22,7 +22,7 @@ const routes: Record<string, unknown> = {
     prior: 0.66, confidence: 0.78, is_root_cause: true, tests: [{ template: "origin_first", outcome: "survived", evidence: "EV-1" }],
   }],
   "/incidents": { items: [], total: 0 },
-  "/system/status": { version: "0.1", mode: "demo", llm_provider: "gemini", llm_fallback: ["heuristic"], llm_models: {}, telemetry_backend: "prometheus", kube_enabled: false, dependencies: [] },
+  "/system/status": { version: "0.1", mode: "demo", llm_provider: "gemini", llm_effective_provider: "heuristic", llm_fallback: ["heuristic"], llm_models: {}, telemetry_backend: "prometheus", kube_enabled: false, dependencies: [] },
   "/policies": { actions: [], approval_ttl_minutes: 15, high_risk_rules: [], namespaces: ["meridian"], services: [], executor: "compose", opa_enforced: true, auto_plan_remediation: true, recovery_window_s: 120, guarantees: [] },
   "/audit": [{ id: 7, ts: "2026-12-09T19:04:57Z", actor: "approver", action: "action.approved", subject: "ACT-0011", payload: {}, prev_hash: "a", hash: "abcdef0123456789" }],
   "/audit/verify": { ok: true, records: 512, first_break_id: null, reason: null, head: "x" },
@@ -75,6 +75,12 @@ describe("SettingsPage", () => {
     expect(await screen.findByRole("tab", { name: "System" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Audit log" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Users" })).toBeNull();
+  });
+
+  it("says when the configured LLM is not the one answering", async () => {
+    mockApi();
+    show(<SettingsPage />, "viewer");
+    expect(await screen.findByText("gemini is not configured (no API key): heuristic is answering")).toBeInTheDocument();
   });
 
   it("lets an admin verify the audit chain and see users", async () => {

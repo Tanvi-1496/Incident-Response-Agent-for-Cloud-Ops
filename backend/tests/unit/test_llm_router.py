@@ -151,3 +151,12 @@ class TestReplay:
         b = LLMRequest(agent="t", system="s", user=spotlight("logs", "boom"), schema=Out)
         schema = Out.model_json_schema()
         assert request_key(a, schema) == request_key(b, schema)
+
+
+def test_effective_provider_skips_providers_without_a_key() -> None:
+    from pydantic import SecretStr
+
+    assert LLMRouter(_settings("gemini")).effective_provider() == "heuristic"
+    keyed = Settings(llm_provider=LLMProviderName("gemini"), gemini_api_key=SecretStr("k"))
+    assert LLMRouter(keyed).effective_provider() == "gemini"
+    assert LLMRouter(_settings("heuristic")).effective_provider() == "heuristic"

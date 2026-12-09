@@ -101,7 +101,9 @@ class UsageSink:
 
 # Provider clients are shared by every router in the process (one per settings object), so an unconfigured
 # provider is discovered, and logged, once rather than on every request.
-_PROVIDER_CACHE: dict[tuple[int, str], Provider | None] = {}
+# Keyed by id(settings), so each entry also keeps its Settings object: that keeps the id from being reused by
+# another Settings while the entry exists, and the identity check below rejects any stale entry.
+_PROVIDER_CACHE: dict[tuple[int, str], tuple[Settings, Provider | None]] = {}
 
 
 class LLMRouter:
@@ -117,10 +119,24 @@ class LLMRouter:
                 out.append(p.value)
         return out
 
+    def effective_provider(self) -> str:
+        """The provider that will actually answer: the first in the chain that is configured (key set, client
+        created). No network call, so a configured but unreachable provider still counts until a call fails."""
+        for name in self.chain():
+            if name == "heuristic":
+                return name
+            try:
+                self._provider(name)
+                return name
+            except ProviderUnavailable:
+                continue
+        return "heuristic"
+
     def _provider(self, name: str) -> Provider:
         cache_key = (id(self.s), name)
-        if name not in self._providers and cache_key in _PROVIDER_CACHE:
-            self._providers[name] = _PROVIDER_CACHE[cache_key]
+        cached = _PROVIDER_CACHE.get(cache_key)
+        if name not in self._providers and cached is not None and cached[0] is self.s:
+            self._providers[name] = cached[1]
         if name not in self._providers:
             factories: dict[str, Any] = {
                 "gemini": GeminiProvider,
@@ -134,7 +150,7 @@ class LLMRouter:
             except ProviderUnavailable as e:
                 log.warning("llm.provider_unavailable", provider=name, reason=str(e))
                 self._providers[name] = None
-            _PROVIDER_CACHE[cache_key] = self._providers[name]
+            _PROVIDER_CACHE[cache_key] = (self.s, self._providers[name])
         p = self._providers[name]
         if p is None:
             raise ProviderUnavailable(f"provider {name} is not configured")

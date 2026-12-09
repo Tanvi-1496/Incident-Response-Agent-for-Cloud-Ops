@@ -394,6 +394,7 @@ export interface SystemStatus {
   version: string;
   mode: string;
   llm_provider: string;
+  llm_effective_provider: string;
   llm_fallback: string[];
   llm_models: Record<string, string>;
   telemetry_backend: string;

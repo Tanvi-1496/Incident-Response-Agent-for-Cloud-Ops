@@ -1,6 +1,6 @@
 # AEGIS — Progress Tracker and Handover
 
-_Last updated: 2026-12-09. This file is the single source of truth for where development stands; a new session should
+_Last updated: 2026-12-09 (release mission). This file is the single source of truth for where development stands; a new session should
 be able to continue from it alone._
 
 Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit tests pass) · **Integration-tested**
@@ -20,11 +20,11 @@ Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit 
 | 8 | Sentinel anomaly detection + MLflow | ✅ Integration-tested, demonstrated live (one false alarm found and fixed) |
 | 9 | RCA + Hypothesis Tribunal | ✅ Tribunal, Evidence Ledger, correlation, replay, decision graph, topology + blast radius, **topology grouping demonstrated live** (INC-0022/23: 14 downstream alerts joined), topology-aware RCA folding, **Change Intelligence** (change log from build_info, CI webhook, AEGIS actions; **live deployment demo done** 20:19) |
 | 10 | Remediation engine (Warden) | ✅ **Demonstrated** end to end on Compose (INC-0012: detection → RCA → plan → pre-flight → approval → restart → verified → resolved → report) |
-| 11 | Frontend pages on real APIs | ✅ **All 13 routes on real APIs**, browser-checked live at 1440 and 390 px: Command Center (+ change log), Live Incidents, Workspace, Approvals, Report, Agents, Topology, History, RCA Explorer, Metrics, Logs & traces, Knowledge, Analytics, Settings & Policies (system, policy, audit + chain verification, users). Placeholder page removed |
+| 11 | Frontend pages on real APIs | ✅ **All 14 routes on real APIs**, browser-checked live at 1440 and 390 px: Command Center (+ change log), Live Incidents, Workspace, Approvals, Report, Agents, Topology, History, RCA Explorer, Metrics, Logs & traces, Knowledge, Analytics, Settings & Policies (system, policy, audit + chain verification, users), Proving Ground. Placeholder page removed. Re-checked 2026-12-09 21:40: 16 URLs × 2 widths, no console errors, 0 px overflow |
 | 12 | Proving Ground scenarios + benchmarks | ✅ 8-scenario catalogue, isolated runner (`aegis prove`), scoring vs alert-only baseline, `/proving` API and page, report in `docs/evaluation/proving-ground.md`. Integration-tested; page verified live |
-| 13 | Docker/K8s/Helm | 🟡 Images + Compose demonstrated. Helm chart lints, renders and passes structural validation (CI job). **Not run on a cluster**: kind cannot start pods in this sandbox (blocker in `deploy/README.md`) |
-| 14 | CI/CD | 🟡 `.github/workflows/ci.yml` (backend, policies, helm, frontend, images) committed; **never observed running** (no GitHub API access from the sandbox) |
-| 15 | Docs, portfolio material, final zip | ⬜ |
+| 13 | Docker/K8s/Helm | 🟡 Images + Compose demonstrated; clean `--no-cache` build of every image verified; Windows "pull access denied" fixed. Helm chart with namespace-scoped Warden RBAC, Warden ingress **and egress** NetworkPolicy, built-in **ValidatingAdmissionPolicy** (CEL; the blueprint's choice, no Kyverno needed), probes, limits; lints, renders, structural + admission-rule validation (CI job). **Not run on a cluster**: kind cannot start pods in this sandbox |
+| 14 | CI/CD | 🟡 `ci.yml`: backend, policies, helm, compose, **windows**, dependencies (Trivy fs + dependency review), frontend, images (build + **Trivy** gate); `release.yml` (GHCR, tags only); Dependabot. actionlint clean; job commands run locally where possible. **Runs never observed** (no GitHub API access from the sandbox). MLflow registry promotion not implemented |
+| 15 | Docs, portfolio material, final zip | ✅ README, deploy docs, Windows troubleshooting, this file; release ZIP verified from a fresh extraction |
 
 ## Completed work by phase (what, where, verified how)
 
@@ -182,10 +182,41 @@ E2E result after the fixes: the 20:06 rerun did not complete (see the next miles
 auto-mode guard refused the agent's attempt to approve ACT-0017 itself, which is correct: approvals are human
 decisions. Approve or reject them in the Approvals page; then `aegis demo reset` and rerun the E2E.
 
+### Release mission 2026-12-09 late — audit findings and fixes
+
+| Found | How | Fix / result |
+|---|---|---|
+| `.\scripts\aegis.ps1 up full` on a clean Windows machine: "pull access denied for aegis/backend:dev" | reproduced with a throwaway Compose project (`--dry-run up --build`: 4 pulls before the build) | every service using `aegis/backend:dev` declares `build:` (YAML anchor); dry run now shows only builds. CI `compose` job guards it |
+| Builds behind a TLS-inspecting corporate proxy cannot reach PyPI/npm | sandbox build | opt-in `deploy/compose/extra-ca.yml` (`AEGIS_EXTRA_CA=<pem>`), passed to every build as a BuildKit secret |
+| Helm migrate Job had no resource limits; Warden NetworkPolicy had no egress rules; no admission policy (blueprint Phase 13) | review | limits; egress only DNS, Postgres, OPA, API server; `templates/admission.yaml` (ValidatingAdmissionPolicy + bindings); validator enforces the same rules on every pod template (fails on 6/6 deliberate breakages); kind smoke checks it with server-side dry runs |
+| web image: 80 HIGH/CRITICAL (3 critical) on Alpine 3.21; backend/Meridian: 9 HIGH Debian packages; Meridian Starlette 0.49 (2 HIGH) | Trivy 0.69.3, locally | nginx 1.30 on Alpine 3.24 (+ `apk upgrade`): 13 HIGH left, all with fixed revisions that `apk upgrade` installs; `apt-get upgrade` in Debian images; Meridian FastAPI 0.166 / Starlette 1.10: 0 Python findings. Lockfiles: 0. The OS-upgrade steps could not run in the sandbox (mirrors blocked), so the post-upgrade image scan is CI's job |
+| Status said `gemini` while every call used the heuristic (no key) | live `/system/status` | `llm_effective_provider`; Settings warns "gemini is not configured (no API key): heuristic is answering"; `offline` mode uses the effective provider |
+| Provider cache keyed by `id(settings)`: a new Settings could reuse a dead object's id and inherit its cached "no provider" | new unit test failed | cache entry keeps and identity-checks its Settings |
+| Gemini: transient 429/5xx fell back immediately | review | bounded retries (`AEGIS_LLM_HTTP_ATTEMPTS`, default 3, 1–5; 408/429/5xx only; capped backoff); tested against a loopback server with the real SDK (503→200 retried; 400 not retried) |
+| Agents page without `?incident=` requested `/incidents//agents` (two 404s) | Playwright pass | incident sub-queries disabled until a key is known (Vitest regression fails without the fix) |
+| `test_network_guard` depended on DNS/proxy settings (failed in the sandbox) | test run | uses a literal TEST-NET address and `trust_env=False`; also covers raw sockets |
+
+**Architecture flow 1–13, checked against stored records (not a scripted run):** INC-0024/0025 reached
+`approval_pending` through ingestion, Sentinel detection, 10 agents, 44/22 evidence items, 4/3 hypotheses, 10/7
+Tribunal tests, catalogue-only proposals (restart pre-flighted, scale refused by pre-flight). INC-0023 (earlier E2E)
+continued: approval by `approver`, compose (simulation) execution, verification found **insufficient undisturbed
+data and escalated instead of claiming recovery** (action status `unverified`), a human resolved it with a written
+reason, report generated. Audit chain: `aegis verify-audit` → ok, 371 records. Knowledge index: 59 chunks in
+Qdrant; incident memory holds only operator-confirmed resolutions (none confirmed in this sandbox, so empty, by
+design).
+
 ## Tests (all actually run)
 
 | Date | Suite | Result |
 |---|---|---|
+| 2026-12-09 21:30 | Backend unit + integration, `uv run pytest` (Postgres + Redis + OPA) | **252 passed**, 0 skipped (43 s). A first run had 12 failures: the OPA parity tests, because the test OPA container had stopped with the Docker daemon; rerun after restarting it |
+| 2026-12-09 21:30 | ruff check, ruff format, mypy on `src` (120 files); `opa test` | Clean; 6/6 |
+| 2026-12-09 21:40 | Frontend: typecheck, ESLint, Vitest, production build | 13 files, **50 passed**; build OK |
+| 2026-12-09 21:00 | helm lint; helm template (3 value sets) + `validate_manifests.py` incl. kind Meridian | 61 documents, 0 problems |
+| 2026-12-09 21:05 | actionlint (ci.yml, release.yml); compose config (all profiles, with/without extra-ca); compose dry-run no-pull check | Clean; no pulls of local images |
+| 2026-12-09 20:50 | `docker compose … build --no-cache` (all profiles) | All images built (sandbox: proxy + CA overrides) |
+| 2026-12-09 21:40 | Playwright, live stack via nginx (8080): 16 URLs × 1440/390 px | 0 console errors, 0 px overflow (after the Agents fix) |
+| 2026-12-09 | `scripts/e2e/live-demo.mjs` | **Not run**: blocked by INC-0024/0025 awaiting a human decision (a new fault on the only pooled services would join them) |
 | 2026-12-09 20:22 | Backend unit + integration, `uv run pytest` (Postgres + Redis + OPA) | **247 passed** (36 s) |
 | 2026-12-09 20:22 | ruff check, ruff format, mypy --strict on `src` (120 files) | Clean |
 | 2026-12-09 20:22 | Frontend: typecheck, ESLint, Vitest (13 files, 48 tests) | Passed |
@@ -203,9 +234,14 @@ decisions. Approve or reject them in the Approvals page; then `aegis demo reset`
   investigation so far used the deterministic heuristic provider, labelled as such in the UI, the LLM-call
   records and the Proving Ground report. The Gemini adapter is implemented and unit-tested against a fake
   client only (`test_llm_providers.py`).
-* **Kubernetes not run on a cluster** (kind blocked here); **CI never observed** on GitHub.
-* The Sentinel's pool drift watch flags a steady 80 % (4 of 5 connections) as drift after a quiet period with a
-  lower median (INC-0024, orders). Below saturation; arguably noise. Not yet changed.
+* **Kubernetes not run on a cluster** (kind blocked here); **GitHub Actions runs never observed** from here.
+* The Sentinel's pool drift watch flags a steady 80 % (4 of 5 connections) as drift when restarts that belong to no
+  incident (here: Docker daemon restarts in the sandbox) pull the baseline median down (INC-0024 orders, INC-0025
+  inventory: "expected ~50 %"). Remediation still waits for a human; detector not retuned (needs an evaluation
+  pass first).
+* Container OS security updates (`apt-get upgrade`, `apk upgrade`) and the CI Trivy image gate could not be
+  exercised in this sandbox (OS mirrors blocked); first CI run will show whether every HIGH/CRITICAL is cleared.
+* MLflow model-registry promotion (blueprint Phase 14) is not implemented.
 * Reference baselines need 20 undisturbed minutes per service before they exist.
 * The login endpoint rate-limits (429) aggressive polling scripts — by design; poll with one token.
 * An escalated incident can absorb unrelated alerts on the same fingerprint within the 30-min dedup window.
@@ -233,7 +269,7 @@ decisions. Approve or reject them in the Approvals page; then `aegis demo reset`
 
 1. Done 2026-12-09 20:26: README rewritten, docs accuracy pass, release ZIP built with
    `git archive --format=zip --prefix=aegis/ -o dist/aegis-<commit>.zip HEAD` (dist/ is git-ignored).
-2. After a human decides INC-0024/0025: `aegis demo reset`, rerun `scripts/e2e/live-demo.mjs` (expect 27/27).
+2. **Owner action:** decide INC-0024/0025 in Approvals (approve or reject). Then `aegis demo reset`, rerun `scripts/e2e/live-demo.mjs` (expect 27/27).
 3. With a Gemini key in the environment: rerun one live incident and `aegis prove`; compare with the heuristic
    batch. With a machine that runs kind: `deploy/kind/up.sh && deploy/kind/smoke.sh`.
 

@@ -26,16 +26,17 @@ stack, so the whole loop runs on a laptop.
 
 ## Status
 
-Implemented and verified locally on Docker Compose. See **[PROGRESS.md](PROGRESS.md)** for what is verified, how,
-and what is not. In short:
+Implemented and verified locally on Docker Compose; not yet run on Kubernetes or with a real LLM key. Details and
+evidence: **[PROGRESS.md](PROGRESS.md)**.
 
-* **Demonstrated live** (Compose, Meridian): detection (Prometheus rules + Sentinel), topology-aware alert
-  grouping, multi-agent investigation, Tribunal, root cause, remediation plan → pre-flight → human approval in the
-  UI → execution (labelled local simulation) → recovery verification → report; Change Intelligence from build
-  versions; all frontend pages on real APIs.
-* **Not demonstrated**: investigations with **Gemini** (no API credential in the development environment; every run
-  so far used the deterministic heuristic provider, labelled as such everywhere), the Helm chart **on a cluster**
-  (validated offline only), and the GitHub Actions workflow (never observed running).
+| | |
+|---|---|
+| **Works, demonstrated live** (Compose + Meridian) | Alert and Sentinel detection, dedup and topology grouping, multi-agent investigation, Evidence Ledger, Tribunal, RCA, Change Intelligence, remediation plan → OPA pre-flight → **human approval in the UI** → execution → recovery verification (escalates when it cannot prove recovery) → report → hash-chained audit. All 14 UI pages run on real APIs. |
+| **Uses the fallback** | Every investigation so far used the **deterministic heuristic reasoner**: no Gemini key was available. It is labelled per agent call, in reports, and in Settings ("gemini is not configured (no API key): heuristic is answering"). |
+| **Simulated** | Meridian (the demo system) and its faults; in Compose, Warden's "restart" calls Meridian's admin API. The UI shows **DEMO · SIMULATED WORKLOAD** on every page. |
+| **Needs credentials** | Gemini, Anthropic or OpenAI keys (`.env`); a Kubernetes cluster for the Kubernetes executor. |
+| **Tested** | Backend 252 tests (unit + Postgres/Redis/OPA integration), frontend 50, `opa test` 6, Helm lint/render/validation, clean image builds, a browser pass over every route at desktop and phone width. |
+| **Not verified** | Gemini against the real API (adapter, timeout and retries tested against fakes and a loopback server only), the Helm chart on a cluster, GitHub Actions runs (workflows written and linted, never observed), container OS security updates and the Trivy image gate (the sandbox could not reach OS mirrors), MLflow registry promotion (not implemented). The scripted live E2E was last run before this release (23/27); its rerun is waiting for two incidents to be decided by a person. |
 
 ## Quick start (Windows PowerShell)
 
@@ -48,7 +49,8 @@ cd aegis
 .\scripts\aegis.ps1 up full     # core + observability + Meridian + Sentinel (lite | demo | full)
 ```
 
-Open http://localhost:8080 and sign in as `admin`, `approver`, `responder` or `viewer` with the password `init`
+The first `up` builds the images locally (several minutes); nothing is pulled from a registry except public base
+images. Open http://localhost:8080 and sign in as `admin`, `approver`, `responder` or `viewer` with the password `init`
 printed. Linux, macOS and WSL: `./scripts/aegis.sh init` and `./scripts/aegis.sh up full`.
 
 | URL | What |
@@ -73,6 +75,18 @@ in Compose are a **local simulation** through Meridian's admin API, and are labe
 Add `GEMINI_API_KEY=…` to `.env` (never commit it) and restart: `.\scripts\aegis.ps1 up full`. Anthropic, OpenAI and
 Ollama are also supported (`AEGIS_LLM_PROVIDER`). Without a key AEGIS falls back to its deterministic heuristic
 reasoner and labels every result that used it.
+
+### Troubleshooting on Windows
+
+| Symptom | Fix |
+|---|---|
+| `pull access denied for aegis/backend` (older checkouts) | Fixed: every service that runs the backend image now builds it. `git pull`, then `.\scripts\aegis.ps1 up full`. Never `docker login` for this: the image is local. |
+| Build fails with `CERTIFICATE_VERIFY_FAILED` / `SELF_SIGNED_CERT_IN_CHAIN` (corporate proxy) | Export your proxy's root certificate as PEM, then: `$env:AEGIS_EXTRA_CA="C:\certs\corp-root.pem"; docker compose -f docker-compose.yml -f deploy/compose/extra-ca.yml --profile obs --profile demo --profile ml up -d --build` |
+| `docker: error during connect` / `Assert-Docker` fails | Start Docker Desktop and wait until it reports *Engine running*. |
+| Containers restart or the UI is slow | Give Docker Desktop ≥ 4 GB memory (Settings → Resources), or use `up demo` / `up lite`. |
+| Port 8080, 8000, 3000, 5432 … already in use | Stop the other program, or change the left-hand port in `docker-compose.yml`. |
+| Script blocked: "running scripts is disabled" | `powershell -ExecutionPolicy Bypass -File .\scripts\aegis.ps1 up full` (affects only that run). |
+| Start again from scratch | `.\scripts\aegis.ps1 down` keeps data. `.\scripts\aegis.ps1 reset` **deletes all local AEGIS data** and asks first. |
 
 ## Architecture
 
@@ -99,6 +113,44 @@ FastAPI (REST + SSE) ◄──► React UI          Postgres · Redis · Qdrant 
   traces, History, Knowledge, Analytics, Proving Ground, Settings & Policies.
 * **Decisions**: [docs/adr](docs/adr/README.md). **Blueprint**: [docs/blueprint](docs/blueprint/AEGIS-blueprint.md).
 
+## Kubernetes (Helm)
+
+```bash
+kubectl create namespace aegis
+kubectl -n aegis create configmap aegis-policies --from-file=policies/aegis
+helm upgrade --install aegis deploy/helm/aegis -n aegis
+```
+
+API, worker, Sentinel, web, a migrate Job and Warden; Warden gets a namespaced Role only in `warden.namespaces`,
+ingress from the API/worker only and egress only to DNS, Postgres, OPA and the API server; a built-in
+ValidatingAdmissionPolicy refuses privileged pods and pods without memory limits in those namespaces. The chart
+passes lint, rendering and offline validation in CI, but **has not been run on a cluster yet**: see
+[deploy/README.md](deploy/README.md) (kind scripts, smoke test, upgrade and removal).
+
+## CI/CD
+
+`.github/workflows/ci.yml` on every push and pull request: backend (ruff, mypy, pytest with Postgres, Redis and OPA),
+`opa test`, Helm (lint, three renders, validation), Compose (config, no-pull regression), Windows (PowerShell
+parse + PSScriptAnalyzer, backend unit tests), dependency scan (Trivy on lockfiles, dependency review on PRs),
+frontend (typecheck, lint, tests, build) and image builds with a Trivy gate (HIGH/CRITICAL with a published fix
+fail). `release.yml` publishes images to GHCR only for a `v*` tag. Dependabot opens weekly update PRs. Permissions
+are read-only except the release job (`packages: write`). The workflows pass actionlint; their runs on GitHub have
+not been observed from the development environment, so check the Actions tab.
+
+## Configuration
+
+All settings are environment variables (`AEGIS_*`, see `.env.example`; Compose passes them through). The ones you
+are most likely to change:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AEGIS_LLM_PROVIDER` | `gemini` | `gemini`, `anthropic`, `openai`, `ollama`, `replay`, `heuristic` |
+| `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | empty | Provider keys; without one the heuristic answers (labelled) |
+| `AEGIS_LLM_TIMEOUT_S`, `AEGIS_LLM_HTTP_ATTEMPTS` | `60`, `3` | Per-attempt timeout; attempts for 408/429/5xx before falling back |
+| `AEGIS_DATA_MODE` | `demo` | Shown in the UI: `demo`, `live`, `replay` |
+| `AEGIS_WARDEN_EXECUTOR` | `compose` | `compose` (Meridian simulation), `kubernetes`, `dryrun` |
+| `AEGIS_BOOTSTRAP_ADMIN_PASSWORD` | generated | Password of the four demo users |
+
 ## Documentation
 
 | Topic | Document |
@@ -115,10 +167,10 @@ FastAPI (REST + SSE) ◄──► React UI          Postgres · Redis · Qdrant 
 ## Development
 
 ```bash
-cd backend && uv sync --extra ml && uv run pytest          # integration tests need AEGIS_TEST_DATABASE_URL / _REDIS_URL
+cd backend && uv sync --extra ml && uv run pytest   # integration tests need AEGIS_TEST_DATABASE_URL, _REDIS_URL, _OPA_URL
 uv run ruff check src tests && uv run mypy src
 cd ../frontend && pnpm install && pnpm typecheck && pnpm lint && pnpm test
-node scripts/e2e/live-demo.mjs                  # live end-to-end demo against the running Compose stack
+AEGIS_UI_URL=http://127.0.0.1:8080 AEGIS_DEMO_PASSWORD=… node scripts/e2e/live-demo.mjs   # live E2E (Playwright)
 ```
 
 ## Security

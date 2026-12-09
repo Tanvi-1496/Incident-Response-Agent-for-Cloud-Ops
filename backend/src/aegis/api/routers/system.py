@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from aegis import __version__
 from aegis.api.deps import Principal, current_principal
 from aegis.core.config import get_settings
+from aegis.llm.router import LLMRouter
 
 router = APIRouter(prefix="/api/v1/system", tags=["system"])
 
@@ -26,6 +27,8 @@ class SystemStatus(BaseModel):
     version: str
     mode: str
     llm_provider: str
+    # What answers in practice: differs from llm_provider when its key is missing (then usually "heuristic").
+    llm_effective_provider: str
     llm_fallback: list[str]
     llm_models: dict[str, str]
     telemetry_backend: str
@@ -55,15 +58,13 @@ async def status(_: Principal = Depends(current_principal)) -> SystemStatus:
             _probe(c, "qdrant", s.qdrant_url, "/readyz"),
             _probe(c, "warden", s.warden_url, "/healthz"),
         )
-    mode = (
-        "offline"
-        if s.llm_provider.value == "heuristic" and s.data_mode.value == "live"
-        else s.data_mode.value
-    )
+    effective = LLMRouter(s).effective_provider()
+    mode = "offline" if effective == "heuristic" and s.data_mode.value == "live" else s.data_mode.value
     return SystemStatus(
         version=__version__,
         mode=mode,
         llm_provider=s.llm_provider.value,
+        llm_effective_provider=effective,
         llm_fallback=[p.value for p in s.llm_fallback],
         llm_models={"fast": s.llm_model_fast, "strong": s.llm_model_strong},
         telemetry_backend=s.telemetry_backend,

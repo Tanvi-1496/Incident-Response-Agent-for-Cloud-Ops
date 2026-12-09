@@ -42,6 +42,7 @@ class GeminiProvider:
         self._client = genai.Client(api_key=key.get_secret_value())
         self._timeout = settings.llm_timeout_s
         self._temperature = settings.llm_temperature
+        self._attempts = settings.llm_http_attempts
 
     async def complete(self, req: LLMRequest[Any], model: str, json_schema: dict[str, Any]) -> Completion:
         from google.genai import errors, types
@@ -52,7 +53,17 @@ class GeminiProvider:
             max_output_tokens=req.max_output_tokens,
             response_mime_type="application/json",
             response_json_schema=json_schema,
-            http_options=types.HttpOptions(timeout=int(self._timeout * 1000)),
+            # The timeout applies per attempt. Only transient statuses are retried, with capped exponential
+            # backoff; anything else (bad key, bad request) fails at once and the router falls back.
+            http_options=types.HttpOptions(
+                timeout=int(self._timeout * 1000),
+                retry_options=types.HttpRetryOptions(
+                    attempts=self._attempts,
+                    initial_delay=1.0,
+                    max_delay=8.0,
+                    http_status_codes=[408, 429, 500, 502, 503, 504],
+                ),
+            ),
         )
         try:
             resp = await self._client.aio.models.generate_content(
