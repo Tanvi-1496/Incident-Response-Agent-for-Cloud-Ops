@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux/macOS/WSL equivalent of scripts/aegis.ps1 (init | up [lite|demo|full] | down | status | logs | scenario ...).
+# Linux/macOS/WSL equivalent of scripts/aegis.ps1 (init | up [lite|demo|full] | down | status | logs | demo ...).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 secret() { head -c 48 /dev/urandom | base64 | tr -d '+/=\n' | cut -c1-"${1:-43}"; }
@@ -19,6 +19,6 @@ case "$cmd" in
   down) docker compose --profile obs --profile demo --profile ml down ;;
   status) docker compose --profile obs --profile demo --profile ml ps ;;
   logs) docker compose --profile obs --profile demo --profile ml logs -f --tail 200 "$@" ;;
-  scenario) docker compose exec api aegis scenario "$@" ;;
+  demo) docker compose exec warden aegis demo "$@" ;;  # inject <service> <fault> | reset [service]
   *) sed -n '2p' "$0" ;;
 esac

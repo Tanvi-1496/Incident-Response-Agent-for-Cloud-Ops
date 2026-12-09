@@ -9,14 +9,14 @@
   .\scripts\aegis.ps1 up full         # + Sentinel anomaly detection + MLflow (~4.1 GB RAM)
   .\scripts\aegis.ps1 status
   .\scripts\aegis.ps1 logs api
-  .\scripts\aegis.ps1 scenario list
-  .\scripts\aegis.ps1 scenario run db-pool-exhaustion
+  .\scripts\aegis.ps1 demo inject inventory db_pool_leak   # demo fault (local simulation)
+  .\scripts\aegis.ps1 demo reset                           # clear all demo faults
   .\scripts\aegis.ps1 down            # stop (keeps data)
   .\scripts\aegis.ps1 reset           # stop and DELETE all local data volumes (asks first)
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Position = 0)][ValidateSet("init", "up", "down", "reset", "status", "logs", "build", "scenario", "test", "help")]
+  [Parameter(Position = 0)][ValidateSet("init", "up", "down", "reset", "status", "logs", "build", "demo", "test", "help")]
   [string]$Command = "help",
   [Parameter(Position = 1, ValueFromRemainingArguments = $true)][string[]]$Rest
 )
@@ -92,9 +92,10 @@ switch ($Command) {
   "status" { Assert-Docker; docker compose --profile obs --profile demo --profile ml ps }
   "logs" { Assert-Docker; docker compose --profile obs --profile demo --profile ml logs -f --tail 200 @Rest }
   "build" { Assert-Docker; docker compose --profile obs --profile demo --profile ml build }
-  "scenario" {
+  "demo" {
+    # Warden holds the Meridian admin token; faults are a labelled local simulation.
     Assert-Docker
-    docker compose exec api aegis scenario @Rest
+    docker compose exec warden aegis demo @Rest
   }
   "test" {
     Push-Location backend; try { uv run pytest -q } finally { Pop-Location }

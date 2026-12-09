@@ -128,7 +128,7 @@ export function ProvingGroundPage() {
       ) : !current ? (
         <EmptyState
           title="No published batches"
-          description="Run `aegis prove --publish` (see docs/evaluation/proving-ground.md) to score the scenario catalogue."
+          description="Run `aegis prove --publish` (see docs/proving-ground.md) to score the scenario catalogue."
         />
       ) : (
         <>
