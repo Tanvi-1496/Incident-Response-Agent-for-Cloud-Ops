@@ -13,3 +13,4 @@ Short records of significant decisions, in the format *Context → Decision → 
 | [0007](0007-deterministic-correlation-and-detection.md) | Deterministic correlation and non-LLM anomaly detection | Accepted |
 | [0008](0008-qdrant-hybrid-retrieval.md) | Qdrant for hybrid (dense + sparse) retrieval | Accepted |
 | [0009](0009-replay-llm-provider.md) | Record/replay LLM provider for tests and demos | Accepted |
+| [0010](0010-frontend-architecture.md) | Frontend architecture | Accepted |
