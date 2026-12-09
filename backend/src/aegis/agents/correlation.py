@@ -99,7 +99,12 @@ def correlate(evidence: list[Evidence], primary: str | None = None) -> Correlati
                         )
     changes.sort(key=lambda c: c.minutes_before_onset)
     if onsets:
-        chain = " → ".join(dict.fromkeys(f"{o.service} ({o.onset:%H:%M:%S})" for o in onsets[:4]))
+        first_by_service: dict[str, Onset] = {}
+        for o in onsets:
+            first_by_service.setdefault(o.service, o)
+        chain = " → ".join(
+            f"{o.service} ({o.signal} {o.onset:%H:%M:%S})" for o in list(first_by_service.values())[:4]
+        )
         summary = f"Symptom onset order: {chain}."
         if changes:
             c = changes[0]

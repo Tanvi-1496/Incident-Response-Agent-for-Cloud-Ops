@@ -183,4 +183,23 @@ def test_correlate_orders_onsets_and_finds_preceding_change() -> None:
     assert (
         r.changes_before_onset[0].minutes_before_onset == 3.0 and r.changes_before_onset[0].evidence == "EV-3"
     )
-    assert "orders (16:00:30) → gateway (16:02:00)" in r.summary
+    assert "orders (error_ratio 16:00:30) → gateway (error_ratio 16:02:00)" in r.summary
+
+
+def test_symptom_log_match_explained_by_specific_signature_is_non_diagnostic() -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from aegis.agents import tribunal
+
+    class RC:
+        async def ensure(self, template: str, service: str) -> object:
+            return SimpleNamespace(
+                key="EV-000001",
+                stats={"templates": [{"template": "ERROR timeout acquiring database connection from pool"}]},
+            )
+
+    h = SimpleNamespace(fault_class="latency_regression", component="inventory")
+    outcome, obs, _, weight = asyncio.run(tribunal._log_signature(h, RC()))  # type: ignore[arg-type]
+    assert outcome == "inconclusive" and weight == 0.0
+    assert "db_pool_exhaustion" in obs["signature_of"]

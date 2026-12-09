@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from aegis.agents.context import IncidentContext
 from aegis.agents.correlation import CorrelationReport
-from aegis.agents.rca import RCAOutput
+from aegis.agents.rca import SYMPTOM_CLASSES, RCAOutput
 from aegis.agents.specialists import _LOG_SIGNATURES
 from aegis.llm import LLMRequest
 from aegis.telemetry.evidence import Evidence, EvidenceCollector
@@ -268,6 +268,16 @@ async def _change_precedes(h: Any, rc: RunContext) -> tuple[Outcome, dict[str, A
 
 async def _direct_signal(h: Any, rc: RunContext) -> tuple[Outcome, dict[str, Any], list[str], float]:
     tpl = DIRECT_SIGNAL.get(h.fault_class)
+    if h.fault_class in SYMPTOM_CLASSES:
+        # "Latency is high" restates the alert that opened the incident: it cannot tell a symptom-level
+        # explanation apart from the mechanisms that would produce the same symptom.
+        e = rc.find(tpl, h.component) if tpl else None
+        return (
+            "inconclusive",
+            {"reason": "the signal restates the alert; it does not test a mechanism", "diagnostic": False},
+            [e.key] if e else [],
+            0.0,
+        )
     if tpl is None:
         return "inconclusive", {"reason": "no direct signal for this fault class"}, [], 1.0
     e = await rc.ensure(tpl, h.component)
@@ -284,6 +294,22 @@ async def _log_signature(h: Any, rc: RunContext) -> tuple[Outcome, dict[str, Any
     text = " ".join(t["template"] for t in e.stats["templates"]).lower()
     needles = [n for ns, f in _LOG_SIGNATURES if f == h.fault_class for n in ns]
     hit = [n for n in needles if n in text]
+    specific = sorted(
+        {f for ns, f in _LOG_SIGNATURES if f not in SYMPTOM_CLASSES and any(n in text for n in ns)}
+    )
+    if hit and h.fault_class in SYMPTOM_CLASSES and specific:
+        # "timeout acquiring database connection" matches "timeout", but it is a pool-exhaustion line:
+        # a symptom-level match on a line that a specific mechanism explains tells us nothing.
+        return (
+            "inconclusive",
+            {
+                "reason": "the matching lines are explained by a more specific signature",
+                "signature_of": specific[:2],
+                "diagnostic": False,
+            },
+            [e.key],
+            0.0,
+        )
     if hit:
         return (
             "survived",
