@@ -7,7 +7,7 @@ until evidence from independent sources agrees; only then may it be ``supported_
 from __future__ import annotations
 
 import json
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -56,11 +56,29 @@ _SIGNALS: dict[str, tuple[str, ...]] = {
     "db_pool_exhaustion": ("db_pool_utilisation", "error_logs", "latency_p95"),
     "cpu_saturation": ("cpu_usage", "latency_p95"),
     "memory_leak": ("memory_rss", "availability"),
-    "crash_loop": ("availability",),
+    "crash_loop": ("availability", "error_logs"),
     "dependency_failure": ("upstream_errors", "error_traces", "error_logs"),
     "latency_regression": ("latency_p95",),
     "error_burst": ("error_ratio", "error_logs"),
 }
+
+
+def independent(fault: str, support: list[str], by_key: dict[str, Any]) -> bool:
+    """Do the supporting items come from independent measurements?
+
+    Two evidence kinds (a metric and a log pattern, a change record and a metric) always count. Two different
+    metrics count too when one of them directly measures the fault's mechanism (CPU usage for CPU saturation)
+    and the other is a distinct signal showing its effect (latency): both are metrics, but they come from
+    different instruments. Measured in the Proving Ground: requiring two *kinds* made metric-only faults such as
+    CPU saturation impossible to conclude, however clear the evidence."""
+    items = [by_key[k] for k in support if k in by_key]
+    if len({e.kind for e in items}) >= 2:
+        return True
+    direct = _DIRECT.get(fault)
+    templates = {e.template for e in items}
+    return direct is not None and direct in templates and len(templates) >= 2
+
+
 _DIRECT = {
     "db_pool_exhaustion": "db_pool_utilisation",
     "cpu_saturation": "cpu_usage",
@@ -151,7 +169,7 @@ def heuristic_rca(
                 continue  # a dependency failure needs a degraded dependency distinct from the failing service
             component = peers[0]
         relation: Literal["supported_cause", "correlated_with"] = (
-            "supported_cause" if len(sources) >= 2 and not contra else "correlated_with"
+            "supported_cause" if independent(fault, support, by_key) and not contra else "correlated_with"
         )
         cited = "; ".join(by_key[k].summary[:160] for k in support[:3] if k in by_key)
         scored.append(

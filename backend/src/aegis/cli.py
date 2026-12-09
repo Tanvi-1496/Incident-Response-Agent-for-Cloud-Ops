@@ -165,6 +165,46 @@ def _knowledge_ingest(args: argparse.Namespace) -> None:
     print(json.dumps(asyncio.run(ingest(args.dir)), indent=2))
 
 
+def _prove(args: argparse.Namespace) -> None:
+    from aegis.core.config import get_settings
+    from aegis.core.logging import configure_logging
+    from aegis.proving.runner import check_work_db, load_catalogue, run, to_markdown
+
+    configure_logging()
+    work_db = args.work_db or os.environ.get("AEGIS_PROVING_DATABASE_URL")
+    if not work_db:
+        raise SystemExit(
+            "Set --work-db or AEGIS_PROVING_DATABASE_URL (a database whose name ends in _proving)."
+        )
+    main_db = os.environ.get("AEGIS_DATABASE_URL")
+    work_redis = args.work_redis or os.environ.get("AEGIS_PROVING_REDIS_URL") or "redis://localhost:6379/14"
+    catalogue = load_catalogue(args.catalogue)
+    check_work_db(work_db, main_db)
+    # Migrate the work database first (Alembic runs its own event loop), then restore the main URL.
+    os.environ["AEGIS_DATABASE_URL"] = work_db
+    get_settings.cache_clear()
+    _migrate(args)
+    if main_db:
+        os.environ["AEGIS_DATABASE_URL"] = main_db
+    get_settings.cache_clear()
+    report = asyncio.run(
+        run(
+            catalogue,
+            work_db=work_db,
+            work_redis=work_redis,
+            main_db=main_db,
+            only=set(args.only) if args.only else None,
+            publish=args.publish,
+        )
+    )
+    md = to_markdown(report)
+    if args.json:
+        Path(args.json).write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+    if args.markdown:
+        Path(args.markdown).write_text(md, encoding="utf-8")
+    print(md)
+
+
 def _eval_retrieval(args: argparse.Namespace) -> None:
     import asyncio
     import json
@@ -307,6 +347,16 @@ def main(argv: list[str] | None = None) -> None:
     ea.add_argument("--seed", type=int, default=42)
     ea.add_argument("--json", help="also write the full result as JSON to this path")
     ea.set_defaults(func=_eval_anomaly)
+
+    pg = sub.add_parser("prove", help="Proving Ground: run fault scenarios and score the investigations")
+    pg.add_argument("--catalogue", default="scenarios/proving-ground.yaml")
+    pg.add_argument("--work-db", help="isolated database (name must end in _proving); it is truncated")
+    pg.add_argument("--work-redis", help="isolated Redis URL (default redis://localhost:6379/14)")
+    pg.add_argument("--only", nargs="*", help="scenario ids to run")
+    pg.add_argument("--publish", action="store_true", help="store the batch in the main database for the UI")
+    pg.add_argument("--json", help="write the full report as JSON")
+    pg.add_argument("--markdown", help="write the report as Markdown")
+    pg.set_defaults(func=_prove)
 
     args = p.parse_args(argv)
     args.func(args)

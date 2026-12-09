@@ -1,0 +1,106 @@
+# Proving Ground scenario catalogue.
+#
+# Each scenario generates deterministic, seeded synthetic telemetry for a known fault (aegis.proving.synth),
+# raises the listed alerts, runs the full investigation graph on it, and scores the conclusion against the
+# ground truth below. Telemetry is synthetic and labelled as such; it is not taken from any real system.
+#
+# Fields: id, title, spec (ScenarioSpec fields), alerts (alertname, service, severity, offset_min after
+# onset), truth (service, fault_class, actions = acceptable remediation actions; empty = escalate or none),
+# topology (seed caller → callee edges so AEGIS knows the dependency graph, as Jaeger would provide).
+
+scenarios:
+  - id: bad-deploy-orders
+    title: Bad deployment of orders (schema mismatch)
+    spec:
+      origin: orders
+      fault: deployment_regression
+      callers: [gateway]
+      new_version: "1.9.0"
+      error_message: 'psycopg.errors.UndefinedColumn: column "discount_code" does not exist'
+      seed: 11
+    alerts:
+      - { alertname: HighErrorRate, service: orders, severity: critical, offset_min: 1 }
+    truth: { service: orders, fault_class: deployment_regression, actions: [rollback_deployment] }
+
+  - id: pool-exhaustion-orders
+    title: DB connection pool exhaustion in orders, no deployment
+    spec:
+      origin: orders
+      fault: db_pool_exhaustion
+      error_message: "psycopg_pool.PoolTimeout: couldn't get a connection after 5.00 sec"
+      seed: 12
+    alerts:
+      - { alertname: HighLatencyP95, service: orders, severity: warning, offset_min: 1 }
+    truth: { service: orders, fault_class: db_pool_exhaustion, actions: [rollout_restart] }
+
+  - id: pool-exhaustion-inventory-grouped
+    title: Pool exhaustion in inventory, first alert on its caller (orders)
+    spec:
+      origin: inventory
+      fault: db_pool_exhaustion
+      callers: [orders, gateway]
+      error_message: "psycopg_pool.PoolTimeout: couldn't get a connection after 5.00 sec"
+      seed: 13
+    topology:
+      - [gateway, orders]
+      - [orders, inventory]
+      - [orders, payments]
+      - [payments, psp-sim]
+    alerts:
+      - { alertname: UpstreamErrors, service: orders, severity: warning, offset_min: 1 }
+      - { alertname: HighLatencyP95, service: inventory, severity: warning, offset_min: 2 }
+    truth: { service: inventory, fault_class: db_pool_exhaustion, actions: [rollout_restart] }
+
+  - id: cpu-saturation-catalog
+    title: CPU saturation in catalog
+    spec:
+      origin: catalog
+      fault: cpu_saturation
+      callers: [gateway]
+      seed: 14
+    alerts:
+      - { alertname: HighCPU, service: catalog, severity: warning, offset_min: 1 }
+    truth: { service: catalog, fault_class: cpu_saturation, actions: [scale_replicas, rollout_restart] }
+
+  - id: memory-leak-payments
+    title: Memory leak in payments
+    spec:
+      origin: payments
+      fault: memory_leak
+      seed: 15
+    alerts:
+      - { alertname: MemoryGrowth, service: payments, severity: warning, offset_min: 1 }
+    truth: { service: payments, fault_class: memory_leak, actions: [rollout_restart] }
+
+  - id: crash-loop-catalog
+    title: catalog crash-looping
+    spec:
+      origin: catalog
+      fault: crash_loop
+      error_message: "RuntimeError: missing required setting CATALOG_CACHE_URL"
+      seed: 16
+    alerts:
+      - { alertname: ServiceDown, service: catalog, severity: critical, offset_min: 1 }
+    truth: { service: catalog, fault_class: crash_loop, actions: [rollout_restart, rollback_deployment] }
+
+  - id: psp-outage-payments
+    title: External payment provider failing (payments sees upstream errors)
+    spec:
+      origin: payments
+      fault: dependency_failure
+      error_message: "httpx.HTTPStatusError: Server error '503 Service Unavailable' for url 'http://psp-sim:8080/charge'"
+      seed: 17
+    alerts:
+      - { alertname: HighErrorRate, service: payments, severity: critical, offset_min: 1 }
+    # psp-sim is outside AEGIS's remit: the right response is to escalate, not to restart payments.
+    truth: { service: psp-sim, fault_class: dependency_failure, actions: [] }
+
+  - id: latency-regression-gateway
+    title: Latency regression in gateway without a deployment
+    spec:
+      origin: gateway
+      fault: latency_regression
+      seed: 18
+    alerts:
+      - { alertname: HighLatencyP95, service: gateway, severity: warning, offset_min: 1 }
+    truth: { service: gateway, fault_class: latency_regression, actions: [] }
