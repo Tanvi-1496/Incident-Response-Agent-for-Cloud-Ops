@@ -27,8 +27,9 @@ Verified on 9 December 2026 with the full Compose stack:
    `aegis_webhook_secret` Compose secret.
 4. AEGIS opened `INC-0001 — orders: 5xx error ratio 36.24%` (sev2, `detected`) at 16:06:51.
 
-The gateway alerts (`HighErrorRate{gateway}`, `UpstreamErrors{gateway}`) were grouped into the same incident by
-fingerprint/service-window deduplication rather than opening new ones.
+The downstream gateway alerts (`HighErrorRate{gateway}`, `UpstreamErrors{gateway}`) opened a **separate** incident,
+`INC-0002`. Ingest deduplicates only by fingerprint or by the same service within 30 minutes. Folding a downstream
+symptom into the upstream incident needs the service topology, which is the Correlation Engine's job (Phase 9).
 
 ## Webhook security
 
