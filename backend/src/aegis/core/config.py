@@ -72,8 +72,8 @@ class Settings(BaseSettings):
     # --- LLM ---
     llm_provider: LLMProviderName = LLMProviderName.HEURISTIC
     llm_fallback: list[LLMProviderName] = Field(default_factory=lambda: [LLMProviderName.HEURISTIC])
-    llm_model_fast: str = "gemini-2.5-flash"
-    llm_model_strong: str = "gemini-2.5-pro"
+    llm_model_fast: str = "gemini-3.8-flash"
+    llm_model_strong: str = "gemini-pro-latest"
     llm_timeout_s: float = 60.0
     llm_temperature: float = 0.0
     llm_replay_dir: str = "fixtures/llm"
