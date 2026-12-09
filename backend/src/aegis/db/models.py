@@ -109,7 +109,7 @@ class OperatorFeedback(UUIDPk, Timestamped, Base):
     incident_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("incidents.id"), index=True)
     target_type: Mapped[str] = mapped_column(String(32))  # hypothesis | action | incident
     target_id: Mapped[uuid.UUID | None]
-    verdict: Mapped[str] = mapped_column(String(16))  # agree | disagree | confirm_root_cause
+    verdict: Mapped[str] = mapped_column(String(24))  # agree | disagree | confirm_root_cause
     reason: Mapped[str] = mapped_column(Text)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
 
