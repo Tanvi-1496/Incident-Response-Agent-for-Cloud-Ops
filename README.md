@@ -35,8 +35,8 @@ evidence: **[PROGRESS.md](PROGRESS.md)**.
 | **Uses the fallback** | Every investigation so far used the **deterministic heuristic reasoner**: no Gemini key was available. It is labelled per agent call, in reports, and in Settings ("gemini is not configured (no API key): heuristic is answering"). |
 | **Simulated** | Meridian (the demo system) and its faults; in Compose, Warden's "restart" calls Meridian's admin API. The UI shows **DEMO · SIMULATED WORKLOAD** on every page. |
 | **Needs credentials** | Gemini, Anthropic or OpenAI keys (`.env`); a Kubernetes cluster for the Kubernetes executor. |
-| **Tested** | Backend 252 tests (unit + Postgres/Redis/OPA integration), frontend 50, `opa test` 6, Helm lint/render/validation, clean image builds, a browser pass over every route at desktop and phone width. |
-| **Not verified** | Gemini against the real API (adapter, timeout and retries tested against fakes and a loopback server only), the Helm chart on a cluster, GitHub Actions runs (workflows written and linted, never observed), container OS security updates and the Trivy image gate (the sandbox could not reach OS mirrors), MLflow registry promotion (not implemented). The scripted live E2E was last run before this release (23/27); its rerun is waiting for two incidents to be decided by a person. |
+| **Tested** | GitHub Actions CI (see below); backend 252 tests (unit + Postgres/Redis/OPA integration), frontend 50, `opa test` 6, Helm lint/render/validation, clean image builds, a browser pass over every route at desktop and phone width. |
+| **Not verified** | Gemini against the real API (adapter, timeout and retries tested against fakes and a loopback server only), the Helm chart on a cluster, MLflow registry promotion (not implemented). The scripted live E2E was last run before this release (23/27); its rerun is waiting for two incidents to be decided by a person. |
 
 ## Quick start (Windows PowerShell)
 
@@ -134,8 +134,10 @@ passes lint, rendering and offline validation in CI, but **has not been run on a
 parse + PSScriptAnalyzer, backend unit tests), dependency scan (Trivy on lockfiles, dependency review on PRs),
 frontend (typecheck, lint, tests, build) and image builds with a Trivy gate (HIGH/CRITICAL with a published fix
 fail). `release.yml` publishes images to GHCR only for a `v*` tag. Dependabot opens weekly update PRs. Permissions
-are read-only except the release job (`packages: write`). The workflows pass actionlint; their runs on GitHub have
-not been observed from the development environment, so check the Actions tab.
+are read-only except the release job (`packages: write`). Observed on GitHub for commit `75fe800`: 9 of 10 jobs
+passed, including Windows and the Trivy gate on all three images; the Compose job timed out (its check built the
+images) and was replaced by a config-level check, whose result is in the Actions tab. `release.yml` has not been
+run (no tag pushed).
 
 ## Configuration
 

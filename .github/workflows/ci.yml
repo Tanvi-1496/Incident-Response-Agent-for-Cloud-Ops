@@ -99,13 +99,20 @@ jobs:
           echo dummy > /tmp/ca.pem
           AEGIS_EXTRA_CA=/tmp/ca.pem docker compose -f docker-compose.yml -f deploy/compose/extra-ca.yml \
             --profile obs --profile demo --profile ml config -q
-      - name: Local images are built, never pulled (regression for "pull access denied for aegis/backend")
+      - name: Every service using a local aegis/* image builds it (regression for "pull access denied")
+        # Compose pulls any service image that has no build section before building, and aegis/* exists in no
+        # registry. Checked on the resolved config: a dry-run "up --build" would really build (too slow here).
         env:
-          AEGIS_ALERT_WEBHOOK_SECRET: ci-dry-run-only   # normally written to .env by scripts/aegis.(ps1|sh)
+          AEGIS_ALERT_WEBHOOK_SECRET: ci-config-only   # normally written to .env by scripts/aegis.(ps1|sh)
         run: |
-          set -o pipefail
-          docker compose --profile obs --profile demo --profile ml --dry-run up -d --build 2>&1 | tee /tmp/dry.log
-          if grep -E "Image aegis/[a-z]+:dev +Pull" /tmp/dry.log; then echo "Compose would pull a local image"; exit 1; fi
+          docker compose --profile obs --profile demo --profile ml config --format json | python3 -c '
+          import json, sys
+          svcs = json.load(sys.stdin)["services"]
+          local = {n: s for n, s in svcs.items() if str(s.get("image", "")).startswith("aegis/")}
+          missing = sorted(n for n, s in local.items() if "build" not in s)
+          print(len(local), "services use local aegis/* images; without a build section:", missing)
+          sys.exit(1 if missing or not local else 0)
+          '
 
   windows:
     name: Windows (PowerShell helper, backend unit tests)

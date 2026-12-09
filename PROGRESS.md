@@ -23,7 +23,7 @@ Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit 
 | 11 | Frontend pages on real APIs | ✅ **All 14 routes on real APIs**, browser-checked live at 1440 and 390 px: Command Center (+ change log), Live Incidents, Workspace, Approvals, Report, Agents, Topology, History, RCA Explorer, Metrics, Logs & traces, Knowledge, Analytics, Settings & Policies (system, policy, audit + chain verification, users), Proving Ground. Placeholder page removed. Re-checked 2026-12-09 21:40: 16 URLs × 2 widths, no console errors, 0 px overflow |
 | 12 | Proving Ground scenarios + benchmarks | ✅ 8-scenario catalogue, isolated runner (`aegis prove`), scoring vs alert-only baseline, `/proving` API and page, report in `docs/evaluation/proving-ground.md`. Integration-tested; page verified live |
 | 13 | Docker/K8s/Helm | 🟡 Images + Compose demonstrated; clean `--no-cache` build of every image verified; Windows "pull access denied" fixed. Helm chart with namespace-scoped Warden RBAC, Warden ingress **and egress** NetworkPolicy, built-in **ValidatingAdmissionPolicy** (CEL; the blueprint's choice, no Kyverno needed), probes, limits; lints, renders, structural + admission-rule validation (CI job). **Not run on a cluster**: kind cannot start pods in this sandbox |
-| 14 | CI/CD | 🟡 `ci.yml`: backend, policies, helm, compose, **windows**, dependencies (Trivy fs + dependency review), frontend, images (build + **Trivy** gate); `release.yml` (GHCR, tags only); Dependabot. actionlint clean; job commands run locally where possible. **Runs never observed** (no GitHub API access from the sandbox). MLflow registry promotion not implemented |
+| 14 | CI/CD | ✅/🟡 `ci.yml`: backend, policies, helm, compose, **windows**, dependencies (Trivy fs + dependency review), frontend, images (build + **Trivy** gate); `release.yml` (GHCR, tags only, never run); Dependabot. **Observed on GitHub** (public API): run 48407517451 for `75fe800`, 9/10 jobs passed; Compose job timed out and was replaced (see test log). MLflow registry promotion not implemented |
 | 15 | Docs, portfolio material, final zip | ✅ README, deploy docs, Windows troubleshooting, this file; release ZIP verified from a fresh extraction |
 
 ## Completed work by phase (what, where, verified how)
@@ -216,6 +216,8 @@ design).
 | 2026-12-09 21:05 | actionlint (ci.yml, release.yml); compose config (all profiles, with/without extra-ca); compose dry-run no-pull check | Clean; no pulls of local images |
 | 2026-12-09 20:50 | `docker compose … build --no-cache` (all profiles) | All images built (sandbox: proxy + CA overrides) |
 | 2026-12-09 21:40 | Playwright, live stack via nginx (8080): 16 URLs × 1440/390 px | 0 console errors, 0 px overflow (after the Agents fix) |
+| 2026-12-09 21:18 | **GitHub Actions** run 48407517451 (`75fe800`), read via the public API | Backend, Policies, Helm, Windows, Dependencies, Frontend, Images ×3 (build + Trivy gate): **success**. Compose: **cancelled** at its 10-min limit, because `--dry-run up --build` really builds in Compose v5. Replaced by a resolved-config check (verified locally on the real file and on a copy with one `build:` removed). The previous commit's run (b7201f6) also succeeded |
+| 2026-12-09 21:20 | Release ZIP `aegis-75fe800.zip` from a fresh extraction | backend 252 passed, ruff + mypy clean; frontend 50 passed + build; helm lint OK |
 | 2026-12-09 | `scripts/e2e/live-demo.mjs` | **Not run**: blocked by INC-0024/0025 awaiting a human decision (a new fault on the only pooled services would join them) |
 | 2026-12-09 20:22 | Backend unit + integration, `uv run pytest` (Postgres + Redis + OPA) | **247 passed** (36 s) |
 | 2026-12-09 20:22 | ruff check, ruff format, mypy --strict on `src` (120 files) | Clean |
@@ -234,13 +236,13 @@ design).
   investigation so far used the deterministic heuristic provider, labelled as such in the UI, the LLM-call
   records and the Proving Ground report. The Gemini adapter is implemented and unit-tested against a fake
   client only (`test_llm_providers.py`).
-* **Kubernetes not run on a cluster** (kind blocked here); **GitHub Actions runs never observed** from here.
+* **Kubernetes not run on a cluster** (kind blocked here). `release.yml` never run.
 * The Sentinel's pool drift watch flags a steady 80 % (4 of 5 connections) as drift when restarts that belong to no
   incident (here: Docker daemon restarts in the sandbox) pull the baseline median down (INC-0024 orders, INC-0025
   inventory: "expected ~50 %"). Remediation still waits for a human; detector not retuned (needs an evaluation
   pass first).
-* Container OS security updates (`apt-get upgrade`, `apk upgrade`) and the CI Trivy image gate could not be
-  exercised in this sandbox (OS mirrors blocked); first CI run will show whether every HIGH/CRITICAL is cleared.
+* Container OS security updates could not run in this sandbox (OS mirrors blocked); on GitHub they did, and the
+  Trivy gate passed for all three images (no HIGH/CRITICAL with a published fix).
 * MLflow model-registry promotion (blueprint Phase 14) is not implemented.
 * Reference baselines need 20 undisturbed minutes per service before they exist.
 * The login endpoint rate-limits (429) aggressive polling scripts — by design; poll with one token.
