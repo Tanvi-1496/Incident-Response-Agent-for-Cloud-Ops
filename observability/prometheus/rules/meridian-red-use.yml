@@ -6,13 +6,18 @@ groups:
     rules:
       - record: service:http_requests:rate1m
         expr: sum by (namespace, service) (rate(http_server_requests_total[1m]))
+      # "or ... * 0": a service with no 5xx yet has no 5xx series; absence must read as 0, not as missing data,
+      # otherwise the pre-incident baseline is empty and the error ratio cannot be compared with it.
       - record: service:http_errors:rate1m
-        expr: sum by (namespace, service) (rate(http_server_requests_total{code=~"5.."}[1m]))
+        expr: |
+          sum by (namespace, service) (rate(http_server_requests_total{code=~"5.."}[1m]))
+          or (service:http_requests:rate1m * 0)
       - record: service:http_errors:ratio_rate1m
         expr: service:http_errors:rate1m / clamp_min(service:http_requests:rate1m, 1e-9)
       - record: service:http_errors:ratio_rate5m
         expr: |
-          sum by (namespace, service) (rate(http_server_requests_total{code=~"5.."}[5m]))
+          (sum by (namespace, service) (rate(http_server_requests_total{code=~"5.."}[5m]))
+           or (sum by (namespace, service) (rate(http_server_requests_total[5m])) * 0))
           / clamp_min(sum by (namespace, service) (rate(http_server_requests_total[5m])), 1e-9)
       - record: service:http_latency_p95:1m
         expr: histogram_quantile(0.95, sum by (namespace, service, le) (rate(http_server_request_duration_seconds_bucket[1m])))
