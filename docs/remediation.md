@@ -75,7 +75,9 @@ action's own disruption, such as a restart) and judges the second half. For each
 collects the signal through the catalogue, records it in the Evidence Ledger, and compares the recent points with the
 median of the 30 minutes **before the incident began**. The band is `max(threshold × robust σ, practical floor)`,
 with the same floors the Sentinel uses. A signal counts as recovered when at most 20 % of the judged points (and not
-the last one) are outside the band on its "worse" side.
+the last one) are outside the band on its "worse" side. For a bounded resource with a saturation level (the DB
+pool, at 0.99), a point at capacity is always bad, whatever the band: in the live demonstration the pre-incident
+window overlapped an earlier fault and widened the pool band beyond the metric's whole range.
 
 * **verified:** every signal that was degraded at diagnosis has recovered, and none is degraded now. The incident
   is resolved.

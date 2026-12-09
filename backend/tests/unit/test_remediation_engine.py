@@ -103,6 +103,17 @@ def _pts(base: float, after: float, healed_at: float | None, noise: float = 0.01
     return out
 
 
+def test_judge_saturated_resource_is_never_recovered_by_a_wide_band() -> None:
+    # Live run 4: the 30-min baseline overlapped an earlier pool-exhaustion run, so the
+    # band (±1.19) exceeded the 0-1 range. A pool still at 100 % must still fail.
+    pts = [[float(t), (1.0 if (t // 60) % 2 else 0.4)] for t in range(0, 1800, 15)]
+    pts += [[float(t), 1.0] for t in range(1800, 2400, 15)]
+    assert judge(pts, 1800, 2000, "ratio", "higher", 4.0, 0.25)[0] == "recovered"  # the old blind spot
+    assert judge(pts, 1800, 2000, "ratio", "higher", 4.0, 0.25, saturation=0.99)[0] == "still_degraded"
+    healthy = pts[:120] + [[float(t), 0.2] for t in range(1800, 2400, 15)]
+    assert judge(healthy, 1800, 2000, "ratio", "higher", 4.0, 0.25, saturation=0.99)[0] == "recovered"
+
+
 def test_judge_recovered_still_degraded_and_insufficient() -> None:
     assert judge(_pts(0.3, 1.0, 3000), 1700, 3200, "ratio", "higher", 4.0, 0.25)[0] == "recovered"
     status, d = judge(_pts(0.3, 1.0, None), 1700, 3200, "ratio", "higher", 4.0, 0.25)

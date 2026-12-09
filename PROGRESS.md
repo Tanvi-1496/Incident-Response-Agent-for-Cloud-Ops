@@ -18,9 +18,9 @@ Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit 
 | 6 | LangGraph orchestration + agents (triage, 3 specialists, RCA) | ✅ Demonstrated |
 | 7 | RAG knowledge + validated memory | ✅ Demonstrated |
 | 8 | Sentinel anomaly detection + MLflow | ✅ Integration-tested, demonstrated live (one false alarm found and fixed) |
-| 9 | RCA + Hypothesis Tribunal | 🟡 Tribunal, Evidence Ledger, correlation done. **Remaining:** topology/blast radius, cross-service incident grouping, Change Intelligence API |
-| 10 | Remediation engine (Warden) | ✅ Integration-tested (planner, RCI, pre-flight, digest-bound approval, LangGraph interrupt/resume, Warden execution, recovery verification, reports). Live demonstration: see Phase 10 below |
-| 11 | Frontend pages on real APIs | ⬜ |
+| 9 | RCA + Hypothesis Tribunal | 🟡 Tribunal, Evidence Ledger, correlation, evidence replay + decision-graph APIs done. **Remaining:** topology/blast radius, cross-service incident grouping, Change Intelligence API |
+| 10 | Remediation engine (Warden) | ✅ **Demonstrated** end to end on Compose (INC-0012: detection → RCA → plan → pre-flight → approval → restart → verified → resolved → report) |
+| 11 | Frontend pages on real APIs | 🟡 Incidents, Investigation Workspace, Approvals, Report written on real APIs (typecheck/lint/tests pass); browser verification and remaining pages in progress |
 | 12 | Proving Ground scenarios + benchmarks | 🟡 Seeded fixture generator exists; scenario catalogue/runner/report remain |
 | 13 | Docker/K8s/Helm | 🟡 Images + Compose done; Helm/kind remain |
 | 14 | CI/CD | ⬜ |
@@ -87,18 +87,45 @@ Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit 
   → executed → verified → resolved → report, with role/digest/double-approval refusals and audit order; failed
   recovery → escalated → rollback; rejection executes nothing; Warden unreachable → escalated, nothing cleared).
 
+#### Live demonstration (Compose, 2026-12-09) — four runs; the first three exposed real defects
+
+| Run | What happened | Root cause | Fix + regression test |
+|---|---|---|---|
+| 1 | Escalated, message said "67 %; below the 60 % bar" | Investigated within seconds of the first alert, before evidence matured; misleading escalation text | `investigation_settle_s` (150 s from first alert); conclude lists the unmet criteria; a new alertname joining an escalated incident re-investigates (max 2) — `test_reinvestigation.py` |
+| 2 | Pool hypothesis refuted | Quantised pool (20 % steps) pinned at 100 % judged "normal" by a σ test | USE-method saturation verdict (`QueryTemplate.saturation`) — `test_telemetry.py` |
+| 2 | Generic error alerts ranked first in triage | Every alert voted equally across all its priors | Specificity-weighted votes, callers weight 0 — `test_triage.py` |
+| 3 | Correct RCA (INC-0011), but restart would not have cleared the fault | Meridian `/admin/restart` kept runtime faults in memory | Restart now resets to environment faults (build defects survive, runtime faults do not) — `test_demo.py`; ACT-0001 rejected as superseded |
+| 4 | **Full success (INC-0012)** | — | see below |
+
+Run 4 (`aegis demo inject inventory db_pool_leak` at 18:31:12 UTC):
+* 18:35:30 Sentinel `AnomalousPoolUtilisation` → INC-0012 → triage → specialists → Tribunal: **H1 database
+  connection pool exhaustion in inventory, 87 % → 95 %, survived 3/3 tests**, cites PM-2026-021 → plan
+  ACT-0003 `rollout_restart` (RCI 90, pre-flight cleared) and ACT-0004 `scale_replicas` (pre-flight
+  `executor_support` failed — correct, Compose cannot scale) → `approval_pending`.
+* 18:35:42 approved by `approver` via `POST /actions/ACT-0003/approve` (digest-bound) → Warden compose executor
+  (labelled local simulation) restarted Meridian inventory → `verifying`.
+* 18:37:42 **verified**: db_pool_utilisation, memory_rss, error_ratio, latency_p95 all recovered (EV-000347..350)
+  → `resolved` → grounded summary report (5.4 kB). Audit: `warden.preflight`, `action.approved`,
+  `warden.execute_started`, `warden.execute_succeeded`.
+* Honest caveats: detection took ≈4 min after injection (Sentinel needs a sustained run). The 30-min pre-incident
+  window overlapped run 3's leftover elevation, which widened the pool band to ±1.19 — wider than the metric's
+  range, so that one signal could not have failed. **Fixed after the run:** a point at a resource's saturation
+  level now always counts as bad in verification (`test_judge_saturated_resource_is_never_recovered_by_a_wide_band`).
+  Investigation used the deterministic heuristic router (no LLM key in the sandbox).
+
 ## Tests (all actually run)
 
 | Date | Suite | Result |
 |---|---|---|
-| 2026-12-09 | Backend unit + integration, `uv run pytest` (Postgres + Redis + OPA) | **186 passed** (after Phase 10) |
-| 2026-12-09 | ruff check, ruff format, mypy --strict on `src` (102 files) | Clean. `mypy tests` is not clean (≈38 typing errors in test files, pre-existing style); not enforced |
-| 2026-12-09 | Frontend (Phase 2): Vitest — 3 test files | Passed at Phase 2 commit; not re-run since (no frontend changes) |
+| 2026-12-09 | Backend unit + integration, `uv run pytest` (Postgres + Redis + OPA) | **194 passed** (after live-demo fixes) |
+| 2026-12-09 | ruff check, ruff format, mypy --strict on `src` (104 files) | Clean. `mypy tests` is not clean (≈38 typing errors in test files, pre-existing style); not enforced |
+| 2026-12-09 | Frontend: typecheck, ESLint, Vitest (3 files, 21 tests) | Passed with the new Phase 11 pages |
 | 2026-12-09 | `aegis eval retrieval` (Qdrant + bge) | See docs/evaluation/retrieval.md |
 | 2026-12-09 | `aegis eval anomaly --nab`, `--full-nab`, `--stl-parity` | Complete; see docs/evaluation/anomaly-detection.md |
 
 ## Known issues / limitations
 
+* The login endpoint rate-limits (429) aggressive polling scripts — by design; poll with one token.
 * Cross-service alerts open separate incidents (gateway vs orders) — Phase 9 grouping.
 * An escalated incident can absorb unrelated alerts on the same fingerprint within the 30-min dedup window.
 * Retrieval and synthetic-anomaly numbers are optimistic (author-labelled / used during development).
@@ -123,14 +150,11 @@ Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit 
 
 ## Next tasks (in order)
 
-1. **Finish the live Phase 10 demonstration** on Compose (pool leak in `inventory` → Sentinel/Prometheus alert →
-   investigation → plan → pre-flight → approval → `rollout_restart` via the compose executor → verified → report).
-   Driver used: a small script calling the public API (login, `GET /incidents`, `GET /actions/{key}`,
-   `POST /actions/{key}/approve` with `action_digest`). Fold it into `scripts/` as `aegis demo`.
-2. Phase 9 remainder: topology graph from traces + blast radius; cross-service grouping; Change Intelligence API;
-   evidence replay endpoint; agent decision-graph API.
-3. Phase 11: frontend pages on real APIs, Investigation Workspace first; Playwright E2E of the full demo.
-4. Phase 12: Proving Ground scenarios (≥10) + runner + report; Phase 13 Helm/kind; Phase 14 CI; Phase 15 docs/zip.
+1. Phase 11: verify the new pages in a browser against the live stack; Vitest for them; remaining pages
+   (Command Center, Agents/Decision Graph, RCA Explorer, Settings); Playwright E2E of the full demo, driven
+   through the UI approval (replaces the ad-hoc API driver script).
+2. Phase 9 remainder: topology graph from traces + blast radius; cross-service grouping; Change Intelligence API.
+3. Phase 12: Proving Ground scenarios (≥10) + runner + report; Phase 13 Helm/kind; Phase 14 CI; Phase 15 docs/zip.
 
 ## Decisions confirmed by the owner
 

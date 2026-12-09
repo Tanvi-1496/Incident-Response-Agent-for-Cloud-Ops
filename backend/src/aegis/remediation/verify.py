@@ -41,8 +41,13 @@ def judge(
     worse_when: str,
     threshold: float,
     floor: float | None = None,
+    saturation: float | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Pure: are the points after ``settle_from`` back inside the pre-incident band?"""
+    """Pure: are the points after ``settle_from`` back inside the pre-incident band?
+
+    For a bounded resource (``saturation`` set), a point at capacity is bad whatever the band says:
+    a pre-incident window that overlaps an earlier fault can widen the band past the resource's
+    whole range, and "still at 100 %" must never pass as recovered."""
     before = np.array([v for t, v in points if t < baseline_end and np.isfinite(v)][-120:], dtype=float)
     recent = np.array([v for t, v in points if t >= settle_from and np.isfinite(v)], dtype=float)
     if len(before) < 20 or len(recent) < MIN_RECENT:
@@ -55,6 +60,8 @@ def judge(
     bad = (
         dev > band if worse_when == "higher" else -dev > band if worse_when == "lower" else np.abs(dev) > band
     )
+    if saturation is not None:
+        bad = bad | (recent >= saturation)
     frac = float(bad.mean())
     ok = frac <= MAX_BAD_FRACTION and not bool(bad[-1])
     return ("recovered" if ok else "still_degraded"), {
@@ -130,6 +137,7 @@ async def verify_recovery(
             t.worse_when,
             threshold,
             floors.get(sig),
+            t.saturation,
         )
         detail = (
             f"now {d['recent']:.4g} vs pre-incident {d['baseline']:.4g} (band ±{d['band']:.3g}), "
