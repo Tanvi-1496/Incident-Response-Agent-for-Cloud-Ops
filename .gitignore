@@ -1,0 +1,55 @@
+# --- Secrets: never commit ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+kubeconfig*
+secrets/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# --- Node / frontend ---
+node_modules/
+.pnpm-store/
+frontend/dist/
+*.tsbuildinfo
+playwright-report/
+test-results/
+
+# --- ML / data artefacts ---
+mlruns/
+mlartifacts/
+*.ckpt
+*.pt
+*.onnx
+evaluation/runs/
+datasets/raw/
+
+# --- Infra ---
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
