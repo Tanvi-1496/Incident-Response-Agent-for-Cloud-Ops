@@ -1,0 +1,17 @@
+AEGIS {{ .Chart.AppVersion }} installed as "{{ .Release.Name }}" in namespace {{ .Release.Namespace }}.
+
+Open the UI:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "aegis.fullname" . }}-web 8080:{{ .Values.web.service.port }}
+  then browse to http://localhost:8080
+
+Warden executor: {{ .Values.warden.executor }}{{ if eq .Values.warden.executor "kubernetes" }} (namespace-scoped Roles in: {{ join ", " .Values.warden.namespaces }}){{ end }}
+{{- if .Values.bundled.enabled }}
+
+WARNING: bundled Postgres, Redis, Qdrant and OPA are single-replica and keep NO data across restarts.
+         Use them for kind and demos only.
+{{- end }}
+{{- if not .Values.secrets.existingSecret }}
+
+Secrets were generated into {{ include "aegis.secretName" . }}. To create demo users, add a
+bootstrap-admin-password key (12+ characters) to that Secret and run `helm upgrade`.
+{{- end }}

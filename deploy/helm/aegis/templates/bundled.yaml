@@ -1,0 +1,68 @@
+{{- /*
+Single-replica, NON-PERSISTENT dependencies for kind and demos (bundled.enabled). Data is lost when a
+pod restarts. Point `external.*` and the database-url secret key at managed services for real use.
+*/ -}}
+{{- if .Values.bundled.enabled }}
+{{- $f := include "aegis.fullname" . }}
+{{- $deps := list
+  (dict "name" "postgres" "image" "postgres:16-alpine" "port" 5432)
+  (dict "name" "redis" "image" "redis:7-alpine" "port" 6379)
+  (dict "name" "qdrant" "image" "qdrant/qdrant:v1.14.1" "port" 6333)
+  (dict "name" "opa" "image" "openpolicyagent/opa:1.5.1-static" "port" 8181) }}
+{{- range $d := $deps }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $f }}-{{ $d.name }}
+  labels: {{- include "aegis.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $d.name }}
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "aegis.selector" (dict "root" $ "component" $d.name) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "aegis.selector" (dict "root" $ "component" $d.name) | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: {{ $d.name }}
+          image: {{ $d.image }}
+          ports: [{ name: tcp, containerPort: {{ $d.port }} }]
+          {{- if eq $d.name "postgres" }}
+          env:
+            - { name: POSTGRES_USER, value: aegis }
+            - { name: POSTGRES_DB, value: aegis }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ include "aegis.secretName" $ }}, key: postgres-password } }
+          readinessProbe: { exec: { command: ["pg_isready", "-U", "aegis"] }, periodSeconds: 5 }
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+          {{- else if eq $d.name "redis" }}
+          readinessProbe: { exec: { command: ["redis-cli", "ping"] }, periodSeconds: 5 }
+          {{- else if eq $d.name "qdrant" }}
+          readinessProbe: { httpGet: { path: /readyz, port: tcp }, periodSeconds: 5 }
+          volumeMounts: [{ name: data, mountPath: /qdrant/storage }]
+          {{- else if eq $d.name "opa" }}
+          args: ["run", "--server", "--addr=0.0.0.0:8181", "--log-level=error", "/policies"]
+          readinessProbe: { httpGet: { path: /health, port: tcp }, periodSeconds: 5 }
+          volumeMounts: [{ name: policies, mountPath: /policies, readOnly: true }]
+          {{- end }}
+          resources: { requests: { cpu: 25m, memory: 64Mi }, limits: { memory: 512Mi } }
+      volumes:
+        - { name: data, emptyDir: {} }
+        {{- if eq $d.name "opa" }}
+        - { name: policies, configMap: { name: {{ $.Values.opa.policiesConfigMap }} } }
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $f }}-{{ $d.name }}
+  labels: {{- include "aegis.labels" $ | nindent 4 }}
+spec:
+  selector: {{- include "aegis.selector" (dict "root" $ "component" $d.name) | nindent 4 }}
+  ports: [{ name: tcp, port: {{ $d.port }}, targetPort: tcp }]
+{{- end }}
+{{- end }}

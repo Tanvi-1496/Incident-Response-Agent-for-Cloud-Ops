@@ -1,0 +1,7 @@
+apiVersion: v2
+name: aegis
+description: AEGIS incident intelligence and response platform (API, worker, Warden, Sentinel, web)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+license: MIT

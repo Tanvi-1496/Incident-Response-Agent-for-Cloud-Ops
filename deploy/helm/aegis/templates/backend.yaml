@@ -1,0 +1,61 @@
+{{- $f := include "aegis.fullname" . }}
+{{- $root := . }}
+{{- $procs := list (dict "name" "api" "cmd" (list "aegis" "api" "--host" "0.0.0.0" "--port" "8000") "port" 8000 "cfg" .Values.api)
+                   (dict "name" "worker" "cmd" (list "aegis" "worker") "cfg" .Values.worker) }}
+{{- if .Values.sentinel.enabled }}
+{{- $procs = append $procs (dict "name" "sentinel" "cmd" (list "aegis" "sentinel") "cfg" (merge (dict "replicas" 1) .Values.sentinel)) }}
+{{- end }}
+{{- range $p := $procs }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $f }}-{{ $p.name }}
+  labels: {{- include "aegis.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $p.name }}
+spec:
+  replicas: {{ $p.cfg.replicas }}
+  selector:
+    matchLabels: {{- include "aegis.selector" (dict "root" $root "component" $p.name) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "aegis.selector" (dict "root" $root "component" $p.name) | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "aegis.podSecurity" $root | nindent 6 }}
+      containers:
+        - name: {{ $p.name }}
+          image: {{ include "aegis.backendImage" $root }}
+          imagePullPolicy: {{ $root.Values.image.backend.pullPolicy }}
+          command: {{ toJson $p.cmd }}
+          env:
+            {{- include "aegis.env" $root | nindent 12 }}
+            - { name: AEGIS_SERVICE_NAME, value: aegis-{{ $p.name }} }
+            {{- if eq $p.name "worker" }}
+            - { name: AEGIS_WORKER_CONCURRENCY, value: {{ $root.Values.worker.concurrency | quote }} }
+            {{- end }}
+          securityContext: {{- toYaml $root.Values.containerSecurityContext | nindent 12 }}
+          resources: {{- toYaml $p.cfg.resources | nindent 12 }}
+          {{- if $p.port }}
+          ports: [{ name: http, containerPort: {{ $p.port }} }]
+          readinessProbe: { httpGet: { path: /readyz, port: http }, periodSeconds: 10, timeoutSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 20, timeoutSeconds: 3 }
+          {{- else }}
+          livenessProbe:
+            exec: { command: ["aegis", "healthcheck", "--heartbeat", {{ if eq $p.name "sentinel" }}"180"{{ else }}"60"{{ end }}] }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+          {{- end }}
+          volumeMounts: [{ name: models, mountPath: /data/models }]
+      volumes: [{ name: models, emptyDir: {} }]
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $f }}-api
+  labels: {{- include "aegis.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "aegis.selector" (dict "root" . "component" "api") | nindent 4 }}
+  ports: [{ name: http, port: 8000, targetPort: http }]

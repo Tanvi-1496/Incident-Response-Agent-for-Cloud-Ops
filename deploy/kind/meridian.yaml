@@ -1,0 +1,256 @@
+# Meridian demo system for kind: the same image and roles as in Compose, without the observability
+# stack (traces are not exported here). Its own Postgres and Redis are NON-PERSISTENT.
+apiVersion: v1
+kind: Namespace
+metadata: { name: meridian }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: meridian-postgres, namespace: meridian }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: meridian-postgres } }
+  template:
+    metadata: { labels: { app: meridian-postgres } }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - { name: POSTGRES_USER, value: meridian }
+            - { name: POSTGRES_DB, value: meridian }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: meridian, key: db-password } }
+          readinessProbe: { exec: { command: [pg_isready, -U, meridian] }, periodSeconds: 5 }
+          ports: [{ containerPort: 5432 }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: postgres, namespace: meridian }
+spec: { selector: { app: meridian-postgres }, ports: [{ port: 5432 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: meridian-redis, namespace: meridian }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: meridian-redis } }
+  template:
+    metadata: { labels: { app: meridian-redis } }
+    spec:
+      containers: [{ name: redis, image: "redis:7-alpine", ports: [{ containerPort: 6379 }] }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: redis, namespace: meridian }
+spec: { selector: { app: meridian-redis }, ports: [{ port: 6379 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: meridian
+  labels: { app.kubernetes.io/name: gateway, app.kubernetes.io/part-of: meridian }
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector: { matchLabels: { app.kubernetes.io/name: gateway } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: gateway, app.kubernetes.io/version: "1.8.1" }
+    spec:
+      containers:
+        - name: gateway
+          image: aegis/meridian:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: MERIDIAN_ROLE, value: gateway }
+            - { name: MERIDIAN_VERSION, value: "1.8.1" }
+            - name: MERIDIAN_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: meridian, key: db-password } }
+            - { name: MERIDIAN_DB_URL, value: "postgresql://meridian:$(MERIDIAN_DB_PASSWORD)@postgres:5432/meridian" }
+            - name: MERIDIAN_ADMIN_TOKEN
+              valueFrom: { secretKeyRef: { name: meridian, key: admin-token } }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 5 }
+          resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 160Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: gateway, namespace: meridian }
+spec: { selector: { app.kubernetes.io/name: gateway }, ports: [{ name: http, port: 8080, targetPort: http }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog
+  namespace: meridian
+  labels: { app.kubernetes.io/name: catalog, app.kubernetes.io/part-of: meridian }
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector: { matchLabels: { app.kubernetes.io/name: catalog } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: catalog, app.kubernetes.io/version: "1.8.1" }
+    spec:
+      containers:
+        - name: catalog
+          image: aegis/meridian:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: MERIDIAN_ROLE, value: catalog }
+            - { name: MERIDIAN_VERSION, value: "1.8.1" }
+            - name: MERIDIAN_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: meridian, key: db-password } }
+            - { name: MERIDIAN_DB_URL, value: "postgresql://meridian:$(MERIDIAN_DB_PASSWORD)@postgres:5432/meridian" }
+            - name: MERIDIAN_ADMIN_TOKEN
+              valueFrom: { secretKeyRef: { name: meridian, key: admin-token } }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 5 }
+          resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 160Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: catalog, namespace: meridian }
+spec: { selector: { app.kubernetes.io/name: catalog }, ports: [{ name: http, port: 8080, targetPort: http }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders
+  namespace: meridian
+  labels: { app.kubernetes.io/name: orders, app.kubernetes.io/part-of: meridian }
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector: { matchLabels: { app.kubernetes.io/name: orders } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: orders, app.kubernetes.io/version: "1.8.1" }
+    spec:
+      containers:
+        - name: orders
+          image: aegis/meridian:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: MERIDIAN_ROLE, value: orders }
+            - { name: MERIDIAN_VERSION, value: "1.8.1" }
+            - name: MERIDIAN_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: meridian, key: db-password } }
+            - { name: MERIDIAN_DB_URL, value: "postgresql://meridian:$(MERIDIAN_DB_PASSWORD)@postgres:5432/meridian" }
+            - name: MERIDIAN_ADMIN_TOKEN
+              valueFrom: { secretKeyRef: { name: meridian, key: admin-token } }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 5 }
+          resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 160Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: orders, namespace: meridian }
+spec: { selector: { app.kubernetes.io/name: orders }, ports: [{ name: http, port: 8080, targetPort: http }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory
+  namespace: meridian
+  labels: { app.kubernetes.io/name: inventory, app.kubernetes.io/part-of: meridian }
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector: { matchLabels: { app.kubernetes.io/name: inventory } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: inventory, app.kubernetes.io/version: "1.8.1" }
+    spec:
+      containers:
+        - name: inventory
+          image: aegis/meridian:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: MERIDIAN_ROLE, value: inventory }
+            - { name: MERIDIAN_VERSION, value: "1.8.1" }
+            - name: MERIDIAN_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: meridian, key: db-password } }
+            - { name: MERIDIAN_DB_URL, value: "postgresql://meridian:$(MERIDIAN_DB_PASSWORD)@postgres:5432/meridian" }
+            - name: MERIDIAN_ADMIN_TOKEN
+              valueFrom: { secretKeyRef: { name: meridian, key: admin-token } }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 5 }
+          resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 160Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: inventory, namespace: meridian }
+spec: { selector: { app.kubernetes.io/name: inventory }, ports: [{ name: http, port: 8080, targetPort: http }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments
+  namespace: meridian
+  labels: { app.kubernetes.io/name: payments, app.kubernetes.io/part-of: meridian }
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector: { matchLabels: { app.kubernetes.io/name: payments } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: payments, app.kubernetes.io/version: "1.8.1" }
+    spec:
+      containers:
+        - name: payments
+          image: aegis/meridian:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: MERIDIAN_ROLE, value: payments }
+            - { name: MERIDIAN_VERSION, value: "1.8.1" }
+            - name: MERIDIAN_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: meridian, key: db-password } }
+            - { name: MERIDIAN_DB_URL, value: "postgresql://meridian:$(MERIDIAN_DB_PASSWORD)@postgres:5432/meridian" }
+            - name: MERIDIAN_ADMIN_TOKEN
+              valueFrom: { secretKeyRef: { name: meridian, key: admin-token } }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 5 }
+          resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 160Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: payments, namespace: meridian }
+spec: { selector: { app.kubernetes.io/name: payments }, ports: [{ name: http, port: 8080, targetPort: http }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: psp-sim
+  namespace: meridian
+  labels: { app.kubernetes.io/name: psp-sim, app.kubernetes.io/part-of: meridian }
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector: { matchLabels: { app.kubernetes.io/name: psp-sim } }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: psp-sim, app.kubernetes.io/version: "1.8.1" }
+    spec:
+      containers:
+        - name: psp-sim
+          image: aegis/meridian:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: MERIDIAN_ROLE, value: psp-sim }
+            - { name: MERIDIAN_VERSION, value: "1.8.1" }
+            - name: MERIDIAN_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: meridian, key: db-password } }
+            - { name: MERIDIAN_DB_URL, value: "postgresql://meridian:$(MERIDIAN_DB_PASSWORD)@postgres:5432/meridian" }
+            - name: MERIDIAN_ADMIN_TOKEN
+              valueFrom: { secretKeyRef: { name: meridian, key: admin-token } }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 5 }
+          resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 160Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: psp-sim, namespace: meridian }
+spec: { selector: { app.kubernetes.io/name: psp-sim }, ports: [{ name: http, port: 8080, targetPort: http }] }

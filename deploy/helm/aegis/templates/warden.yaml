@@ -1,0 +1,94 @@
+{{- $f := include "aegis.fullname" . }}
+# Warden is the only AEGIS component with write access to workloads. Its ServiceAccount is bound to a
+# namespaced Role (never a ClusterRole) in each allowed namespace, limited to Deployments it can
+# read and patch, plus read-only ReplicaSets for rollbacks. OPA additionally refuses other namespaces.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $f }}-warden
+  labels: {{- include "aegis.labels" . | nindent 4 }}
+{{- range $ns := .Values.warden.namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $f }}-warden
+  namespace: {{ $ns }}
+  labels: {{- include "aegis.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, patch]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $f }}-warden
+  namespace: {{ $ns }}
+  labels: {{- include "aegis.labels" $ | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $f }}-warden }
+subjects:
+  - { kind: ServiceAccount, name: {{ $f }}-warden, namespace: {{ $.Release.Namespace }} }
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $f }}-warden
+  labels: {{- include "aegis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: warden
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "aegis.selector" (dict "root" . "component" "warden") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "aegis.selector" (dict "root" . "component" "warden") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $f }}-warden
+      automountServiceAccountToken: {{ eq .Values.warden.executor "kubernetes" }}
+      {{- include "aegis.podSecurity" . | nindent 6 }}
+      containers:
+        - name: warden
+          image: {{ include "aegis.backendImage" . }}
+          imagePullPolicy: {{ .Values.image.backend.pullPolicy }}
+          command: ["aegis", "warden", "--host", "0.0.0.0", "--port", "8100"]
+          env:
+            {{- include "aegis.env" . | nindent 12 }}
+            - { name: AEGIS_SERVICE_NAME, value: aegis-warden }
+            - { name: AEGIS_WARDEN_EXECUTOR, value: {{ .Values.warden.executor | quote }} }
+            - { name: AEGIS_WARDEN_ACTION_TIMEOUT_S, value: {{ .Values.warden.actionTimeoutSeconds | quote }} }
+            - { name: AEGIS_WARDEN_OPA_URL, value: {{ include "aegis.dep" (dict "root" . "bundled" "http://%s-opa:8181" "external" .Values.external.opaUrl) | quote }} }
+          securityContext: {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          resources: {{- toYaml .Values.warden.resources | nindent 12 }}
+          ports: [{ name: http, containerPort: 8100 }]
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 20 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $f }}-warden
+  labels: {{- include "aegis.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "aegis.selector" (dict "root" . "component" "warden") | nindent 4 }}
+  ports: [{ name: http, port: 8100, targetPort: http }]
+---
+# Only the API and the worker may call Warden (its bearer token is also required).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $f }}-warden
+  labels: {{- include "aegis.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "aegis.selector" (dict "root" . "component" "warden") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: api } }
+        - podSelector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: worker } }
+      ports: [{ port: 8100 }]

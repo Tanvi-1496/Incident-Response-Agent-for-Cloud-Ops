@@ -1,0 +1,77 @@
+# AEGIS Helm values. Every secret comes from a Kubernetes Secret: see `secrets` below.
+
+image:
+  backend: { repository: aegis/backend, tag: dev, pullPolicy: IfNotPresent }
+  web: { repository: aegis/web, tag: dev, pullPolicy: IfNotPresent }
+
+# demo: Meridian demo data and labelled simulations; live: real telemetry only.
+dataMode: demo
+llm:
+  provider: gemini          # gemini | anthropic | openai | ollama | heuristic
+  fallback: '["heuristic"]' # used when the provider has no key or fails
+  modelFast: gemini-3.8-flash
+  modelStrong: gemini-pro-latest
+
+# Endpoints of the services AEGIS depends on. With `bundled.enabled` the chart runs single-replica,
+# non-persistent copies of Postgres, Redis, Qdrant and OPA: for kind and demos only, never production.
+bundled:
+  enabled: true
+external:
+  # Used when bundled.enabled is false. The database URL is read from the secret (key database-url).
+  redisUrl: redis://redis:6379/0
+  qdrantUrl: http://qdrant:6333
+  opaUrl: http://opa:8181
+observability:
+  prometheusUrl: http://prometheus:9090
+  lokiUrl: http://loki:3100
+  jaegerUrl: http://jaeger:16686
+  alertmanagerUrl: http://alertmanager:9093
+  grafanaUrl: ""
+
+secrets:
+  # Name of an existing Secret with keys: database-url, jwt-secret, webhook-secret, warden-token, and
+  # optionally gemini-api-key, anthropic-api-key, openai-api-key, bootstrap-admin-password.
+  # Leave empty to let the chart create one with random values (kept across upgrades).
+  existingSecret: ""
+
+# OPA loads the remediation policy from this ConfigMap. deploy/kind/up.sh creates it from policies/aegis:
+#   kubectl create configmap aegis-policies --from-file=policies/aegis
+opa:
+  policiesConfigMap: aegis-policies
+
+api:
+  replicas: 1
+  resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 512Mi } }
+worker:
+  replicas: 1
+  concurrency: 4
+  resources: { requests: { cpu: 100m, memory: 384Mi }, limits: { memory: 768Mi } }
+sentinel:
+  enabled: true
+  resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 512Mi } }
+web:
+  replicas: 1
+  resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+  service: { type: ClusterIP, port: 8080 }
+
+warden:
+  # kubernetes: patches Deployments through a ServiceAccount bound to a Role in each namespace below.
+  # dryrun: never changes anything.
+  executor: kubernetes
+  # Only these namespaces get a Role, and the OPA policy refuses any other namespace as well.
+  namespaces: [meridian]
+  services: [gateway, catalog, orders, inventory, payments]
+  actionTimeoutSeconds: 60
+  resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 256Mi } }
+
+ingress:
+  enabled: false
+  className: ""
+  host: aegis.local
+  tls: []
+
+podSecurityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false
+  capabilities: { drop: [ALL] }

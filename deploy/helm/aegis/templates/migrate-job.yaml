@@ -1,0 +1,22 @@
+# Runs Alembic migrations and creates the bootstrap admin (only if a password is in the Secret).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "aegis.fullname" . }}-migrate-{{ .Release.Revision }}
+  labels: {{- include "aegis.labels" . | nindent 4 }}
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      {{- include "aegis.podSecurity" . | nindent 6 }}
+      containers:
+        - name: migrate
+          image: {{ include "aegis.backendImage" . }}
+          imagePullPolicy: {{ .Values.image.backend.pullPolicy }}
+          # bootstrap runs only when the Secret holds bootstrap-admin-password; it is idempotent.
+          command: ["sh", "-c", "aegis migrate && if [ -n \"$AEGIS_BOOTSTRAP_ADMIN_PASSWORD\" ]; then aegis bootstrap; fi"]
+          env: {{- include "aegis.env" . | nindent 12 }}
+          securityContext: {{- toYaml .Values.containerSecurityContext | nindent 12 }}

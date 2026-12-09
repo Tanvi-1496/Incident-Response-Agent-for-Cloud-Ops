@@ -66,6 +66,25 @@ jobs:
       - name: opa test
         run: docker run --rm -v "$PWD/policies:/policies:ro" openpolicyagent/opa:1.5.1-static test -v /policies
 
+  helm:
+    name: Helm chart (lint, template, structural validation)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: helm lint
+        run: helm lint deploy/helm/aegis
+      - name: Render (bundled demo values, and external services + ingress)
+        run: |
+          helm template aegis deploy/helm/aegis -n aegis > /tmp/a.yaml
+          helm template aegis deploy/helm/aegis -n aegis --set ingress.enabled=true --set bundled.enabled=false \
+            --set secrets.existingSecret=aegis --set sentinel.enabled=false > /tmp/b.yaml
+      - name: Validate against the Kubernetes models
+        working-directory: backend
+        run: uv run python ../deploy/helm/validate_manifests.py /tmp/a.yaml /tmp/b.yaml ../deploy/kind/meridian.yaml
+
   frontend:
     name: Frontend (types, lint, tests, build)
     runs-on: ubuntu-latest
