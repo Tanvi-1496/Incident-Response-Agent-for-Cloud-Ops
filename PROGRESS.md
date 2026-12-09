@@ -123,16 +123,10 @@ Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit 
 
 ## Next tasks (in order)
 
-1. **Phase 10 — Warden + remediation (critical path for the end-to-end demo).**
-   * `aegis.warden`: separate FastAPI service; action catalogue (`collect_diagnostics` LOW, `rollout_restart` and
-     `scale_replicas` MEDIUM, `rollback_deployment` HIGH, anything else CRITICAL/blocked); strict param schemas,
-     namespace allowlist; executors: `compose` (Meridian admin API — clearly labelled local simulation) and
-     `kubernetes` (scoped ServiceAccount); dry-run; timeouts; rollback records; audit.
-   * Policy: OPA Rego in `policies/` with `opa test`, plus an in-process fallback with identical rules.
-   * Remediation Planning agent (LLM proposes from runbook-allowlisted actions; deterministic validation),
-     Remediation Confidence Index (evidence, risk, verification, history — with explanation), Pre-flight Simulator,
-     approval API (digest-bound, TTL), LangGraph interrupt/resume, post-execution recovery verification by
-     re-querying the same evidence templates, resolve, Reporting agent (summary + postmortem markdown).
+1. **Finish the live Phase 10 demonstration** on Compose (pool leak in `inventory` → Sentinel/Prometheus alert →
+   investigation → plan → pre-flight → approval → `rollout_restart` via the compose executor → verified → report).
+   Driver used: a small script calling the public API (login, `GET /incidents`, `GET /actions/{key}`,
+   `POST /actions/{key}/approve` with `action_digest`). Fold it into `scripts/` as `aegis demo`.
 2. Phase 9 remainder: topology graph from traces + blast radius; cross-service grouping; Change Intelligence API;
    evidence replay endpoint; agent decision-graph API.
 3. Phase 11: frontend pages on real APIs, Investigation Workspace first; Playwright E2E of the full demo.

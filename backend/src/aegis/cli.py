@@ -127,6 +127,17 @@ def _healthcheck(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def _demo(args: argparse.Namespace) -> None:
+    from aegis import demo
+
+    if args.demo_cmd == "inject":
+        print(demo.inject(args.service, args.fault))
+    else:
+        services = demo.SERVICES if args.service == "all" else (args.service,)
+        for svc in services:
+            print(svc, demo.reset(svc))
+
+
 def _worker(_: argparse.Namespace) -> None:
     from aegis.orchestration.worker import run_worker
 
@@ -236,6 +247,16 @@ def main(argv: list[str] | None = None) -> None:
     w.set_defaults(func=_warden)
 
     sub.add_parser("sentinel", help="run the anomaly detector").set_defaults(func=_sentinel)
+    dm = sub.add_parser("demo", help="Meridian demo faults (Compose, local simulation)").add_subparsers(
+        dest="demo_cmd", required=True
+    )
+    di = dm.add_parser("inject", help="inject a fault into a Meridian service")
+    di.add_argument("service")
+    di.add_argument("fault", help="db_pool_leak | error_burst | latency | cpu | memory_leak")
+    di.set_defaults(func=_demo)
+    dr = dm.add_parser("reset", help="clear faults and soft-restart (default: all services)")
+    dr.add_argument("service", nargs="?", default="all")
+    dr.set_defaults(func=_demo)
     hc = sub.add_parser("healthcheck", help="container liveness probe")
     hc.add_argument("--heartbeat", type=float, help="healthy if the heartbeat file is younger than this (s)")
     hc.add_argument("--url", default="http://127.0.0.1:8000/healthz")
