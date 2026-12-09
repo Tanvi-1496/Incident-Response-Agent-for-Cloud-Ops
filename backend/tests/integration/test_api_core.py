@@ -146,6 +146,11 @@ async def test_rbac_and_transitions(db: None) -> None:
         )
         assert ok.json()["status"] == "triaged"
 
+        async with session_scope() as s:
+            await s.execute(text("UPDATE incidents SET status = 'resolved' WHERE key = 'INC-0001'"))
+        late = await c.post("/api/v1/incidents/INC-0001/acknowledge", headers=hr)
+        assert late.status_code == 409 and late.json()["error"]["code"] == "conflict"
+
 
 async def test_audit_chain_verifies_and_detects_tampering(db: None) -> None:
     await make_user("rita", "responder")

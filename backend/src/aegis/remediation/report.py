@@ -144,8 +144,9 @@ async def gather_facts(db: Any, inc: Incident) -> dict[str, Any]:
             "target": executed.target,
             "params": executed.params,
             "executed_at": _fmt_ts(executed.executed_at),
-            "executor": (executed.result or {}).get("executor"),
-            "simulated": (executed.result or {}).get("simulated"),
+            # The graph stores {"execution": {...}, "verification": {...}}.
+            "executor": ((executed.result or {}).get("execution") or {}).get("executor"),
+            "simulated": ((executed.result or {}).get("execution") or {}).get("simulated"),
         }
         if executed
         else None,

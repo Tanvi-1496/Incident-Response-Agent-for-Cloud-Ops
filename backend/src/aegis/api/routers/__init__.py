@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from aegis.api.routers import (
     actions,
     alerts,
+    analytics,
     audit,
     auth,
     health,
@@ -10,6 +11,7 @@ from aegis.api.routers import (
     investigation,
     stream,
     system,
+    topology,
     users,
 )
 
@@ -24,4 +26,6 @@ ROUTERS: list[APIRouter] = [
     users.router,
     actions.router,
     investigation.router,
+    analytics.router,
+    topology.router,
 ]

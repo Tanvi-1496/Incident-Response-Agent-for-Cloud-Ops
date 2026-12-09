@@ -272,9 +272,21 @@ async def run_sentinel() -> None:
     configure_logging()
     s = get_settings()
     log.info("sentinel.started", interval_s=s.sentinel_interval_s, watches=[w.template for w in WATCHES])
+    next_topology = 0.0
     while True:
         beat()
         t0 = asyncio.get_running_loop().time()
+        if t0 >= next_topology:
+            # The topology snapshot used for alert grouping; a failed refresh keeps the previous snapshot.
+            next_topology = t0 + s.topology_refresh_s
+            try:
+                from aegis.db.session import session_scope
+                from aegis.topology.service import refresh
+
+                async with session_scope() as db:
+                    await asyncio.wait_for(refresh(db), timeout=15)
+            except Exception as e:
+                log.warning("topology.refresh_failed", error=f"{type(e).__name__}: {e}"[:300])
         try:
             out = await asyncio.wait_for(run_cycle(), timeout=max(10, s.sentinel_interval_s * 3))
             log.info(

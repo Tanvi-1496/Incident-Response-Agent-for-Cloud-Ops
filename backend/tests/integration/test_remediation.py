@@ -139,7 +139,9 @@ async def test_approved_restart_is_executed_verified_and_reported(
         appr = (await db.execute(select(Approval))).scalar_one()
         assert appr.decision == "approved"
         rep = (await db.execute(select(IncidentReport))).scalar_one()
-        assert top.key in rep.markdown and "verified" in rep.markdown and "local simulation" in rep.markdown
+        assert top.key in rep.markdown and "verified" in rep.markdown
+        # Regression (live run 4): the executor line read "via the None executor" and dropped the label.
+        assert "via the dryrun executor (local simulation)" in rep.markdown
         actions = [
             a.action for a in (await db.execute(select(AuditRecord).order_by(AuditRecord.id))).scalars()
         ]

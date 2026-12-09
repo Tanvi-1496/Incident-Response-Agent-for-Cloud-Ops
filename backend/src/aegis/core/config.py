@@ -98,6 +98,7 @@ class Settings(BaseSettings):
     prometheus_url: str = "http://localhost:9090"
     loki_url: str = "http://localhost:3100"
     jaeger_url: str = "http://localhost:16686"
+    topology_refresh_s: int = 300  # Sentinel refreshes the trace-derived service topology this often
     alertmanager_url: str = "http://localhost:9093"
     grafana_url: str = "http://localhost:3000"
     telemetry_timeout_s: float = 10.0

@@ -16,12 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from aegis.audit.chain import append_audit
 from aegis.core.clock import utcnow
 from aegis.core.config import get_settings
-from aegis.core.errors import NotFoundError
+from aegis.core.errors import ConflictError, NotFoundError
 from aegis.core.hashing import sha256_of
 from aegis.core.logging import get_logger
 from aegis.db.models import Alert, Incident, IncidentEvent, incident_seq
 from aegis.events import bus
-from aegis.incidents.lifecycle import OPEN_STATES, Status, assert_transition
+from aegis.incidents.lifecycle import OPEN_STATES, TERMINAL_STATES, Status, assert_transition
 from aegis.incidents.schemas import AlertEvent
 from aegis.security.redaction import redact_obj
 
@@ -131,6 +131,9 @@ async def transition(
 async def acknowledge(
     session: AsyncSession, incident: Incident, user_id: uuid.UUID, username: str
 ) -> Incident:
+    # Acknowledging a closed incident would record a meaningless MTTA; reopen it first.
+    if incident.status in TERMINAL_STATES:
+        raise ConflictError(f"{incident.key} is {incident.status}; reopen it before acknowledging")
     if incident.acknowledged_at is None:
         incident.acknowledged_at = utcnow()
     incident.owner_id = user_id
@@ -169,6 +172,11 @@ async def ingest_alert(session: AsyncSession, alert: AlertEvent) -> tuple[Incide
     )
     session.add(row)
 
+    # Serialise grouping: Alertmanager sends each alert group as its own concurrent request, and without this
+    # lock every request saw "no open incident" and opened its own (found live: one fault in inventory opened
+    # three incidents within 13 ms). One lock for all services, because topology grouping crosses services;
+    # alert volume is small. Released when the transaction commits.
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtext("aegis:ingest"))))
     since = utcnow() - DEDUP_WINDOW
     open_states = [s.value for s in OPEN_STATES]
     existing = (
@@ -183,13 +191,20 @@ async def ingest_alert(session: AsyncSession, alert: AlertEvent) -> tuple[Incide
             .limit(1)
         )
     ).scalar_one_or_none()
+    reason = ""
+    if existing is not None:
+        reason = (
+            "same fingerprint" if existing.fingerprint == alert.fingerprint else "same service within window"
+        )
+    elif alert.service:
+        # A service that depends on one with an open incident is showing a symptom of that incident.
+        found = await _dependency_incident(session, alert.service, since, open_states)
+        if found is not None:
+            existing, reason = found
 
     if existing is not None:
         row.incident_id = existing.id
         existing.alert_count += 1
-        reason = (
-            "same fingerprint" if existing.fingerprint == alert.fingerprint else "same service within window"
-        )
         if SEVERITY_ORDER[alert.severity] < SEVERITY_ORDER[existing.severity] and alert.status == "firing":
             await record_event(
                 session,
@@ -291,8 +306,87 @@ async def ingest_alert(session: AsyncSession, alert: AlertEvent) -> tuple[Incide
             "service": incident.service,
         },
     )
+    if incident.service:
+        await _link_dependants(session, incident, since, open_states)
     log.info("incident.created", incident=incident.key, service=incident.service, alertname=alert.alertname)
     return incident, True, False
+
+
+async def _dependency_incident(
+    session: AsyncSession, service: str, since: Any, open_states: list[str]
+) -> tuple[Incident, str] | None:
+    """The open incident (within the window) on the nearest service that ``service`` depends on, per the latest
+    topology snapshot."""
+    from aegis.topology.service import latest
+
+    snap = await latest(session)
+    if snap is None:
+        return None
+    deps = snap[0].dependencies(service)
+    if not deps:
+        return None
+    candidates = (
+        (
+            await session.execute(
+                select(Incident)
+                .where(Incident.status.in_(open_states))
+                .where(Incident.service.in_(list(deps)))
+                .where(Incident.detected_at >= since)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not candidates:
+        return None
+    best = min(candidates, key=lambda i: (deps[i.service or ""], -i.detected_at.timestamp()))
+    hops = deps[best.service or ""]
+    return best, f"{service} depends on {best.service} ({hops} hop{'s' if hops > 1 else ''}, topology)"
+
+
+async def _link_dependants(
+    session: AsyncSession, incident: Incident, since: Any, open_states: list[str]
+) -> None:
+    """A new incident on a service that others depend on: open incidents on those dependants may be its
+    symptoms. They are linked, not merged, because their investigations may already be under way."""
+    from aegis.topology.service import latest
+
+    snap = await latest(session)
+    if snap is None or not incident.service:
+        return
+    dependants = snap[0].dependants(incident.service)
+    if not dependants:
+        return
+    rows = (
+        (
+            await session.execute(
+                select(Incident)
+                .where(Incident.status.in_(open_states))
+                .where(Incident.service.in_(list(dependants)))
+                .where(Incident.detected_at >= since)
+                .where(Incident.id != incident.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for other in rows:
+        await record_event(
+            session,
+            other,
+            "linked_incident",
+            "ingestion",
+            f"{incident.key} opened on {incident.service}, which {other.service} depends on: this may be a symptom",
+            {"incident": incident.key, "relation": "possible_cause"},
+        )
+        await record_event(
+            session,
+            incident,
+            "linked_incident",
+            "ingestion",
+            f"{other.key} on {other.service} depends on {incident.service}: possibly a symptom of this incident",
+            {"incident": other.key, "relation": "possible_symptom"},
+        )
 
 
 async def count_open(session: AsyncSession) -> int:
