@@ -1,0 +1,315 @@
+# AEGIS — local stack.
+#
+#   core (always):  postgres, redis, qdrant, opa, migrate, api, worker, warden, web
+#   --profile obs:  prometheus, alertmanager, grafana, loki, alloy, otel-collector, jaeger
+#   --profile demo: Meridian demo system (6 services) + k6 load generator   (needs obs)
+#   --profile ml:   sentinel anomaly detector + MLflow
+#
+# Windows (PowerShell):  .\scripts\aegis.ps1 up demo      (see README)
+# Approximate memory: core ≈ 1.5 GB, +obs ≈ 1.2 GB, +demo ≈ 0.6 GB, +ml ≈ 0.8 GB.
+
+name: aegis
+
+x-aegis-env: &aegis-env
+  AEGIS_ENV: ${AEGIS_ENV:-dev}
+  AEGIS_DATA_MODE: ${AEGIS_DATA_MODE:-demo}
+  AEGIS_DATABASE_URL: postgresql+asyncpg://aegis:${POSTGRES_PASSWORD:-aegis}@postgres:5432/aegis
+  AEGIS_REDIS_URL: redis://redis:6379/0
+  AEGIS_JWT_SECRET: ${AEGIS_JWT_SECRET:-dev-only-insecure-jwt-secret-change-me}
+  AEGIS_ALERT_WEBHOOK_SECRET: ${AEGIS_ALERT_WEBHOOK_SECRET:-dev-only-insecure-webhook-secret}
+  AEGIS_WARDEN_TOKEN: ${AEGIS_WARDEN_TOKEN:-dev-only-insecure-warden-token}
+  AEGIS_BOOTSTRAP_ADMIN_PASSWORD: ${AEGIS_BOOTSTRAP_ADMIN_PASSWORD:-}
+  AEGIS_LLM_PROVIDER: ${AEGIS_LLM_PROVIDER:-heuristic}
+  AEGIS_LLM_FALLBACK: '["heuristic"]'
+  AEGIS_LLM_MODEL_FAST: ${AEGIS_LLM_MODEL_FAST:-gemini-2.5-flash}
+  AEGIS_LLM_MODEL_STRONG: ${AEGIS_LLM_MODEL_STRONG:-gemini-2.5-pro}
+  AEGIS_GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  AEGIS_ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  AEGIS_OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  AEGIS_OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+  AEGIS_PROMETHEUS_URL: http://prometheus:9090
+  AEGIS_LOKI_URL: http://loki:3100
+  AEGIS_JAEGER_URL: http://jaeger:16686
+  AEGIS_ALERTMANAGER_URL: http://alertmanager:9093
+  AEGIS_GRAFANA_URL: http://localhost:3000
+  AEGIS_QDRANT_URL: http://qdrant:6333
+  AEGIS_WARDEN_URL: http://warden:8100
+  AEGIS_KNOWLEDGE_DIR: /app/knowledge
+  AEGIS_OTEL_ENDPOINT: ${AEGIS_OTEL_ENDPOINT:-}
+  AEGIS_CORS_ORIGINS: '["http://localhost:8080","http://localhost:5173"]'
+
+x-meridian: &meridian
+  image: aegis/meridian:dev
+  build: { context: ./demo/meridian }
+  profiles: [demo]
+  restart: unless-stopped
+  mem_limit: 160m
+  labels: { aegis.logs: "true", aegis.namespace: meridian }
+  environment: &meridian-env
+    MERIDIAN_VERSION: "1.8.1"
+    MERIDIAN_ADMIN_TOKEN: ${MERIDIAN_ADMIN_TOKEN:-dev-only-meridian-admin-token}
+    MERIDIAN_DB_URL: postgresql://meridian:${MERIDIAN_DB_PASSWORD:-meridian}@postgres:5432/meridian
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+
+secrets:
+  aegis_webhook_secret:
+    environment: AEGIS_ALERT_WEBHOOK_SECRET
+
+services:
+  # ------------------------------------------------------------------ data
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: aegis
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aegis}
+      POSTGRES_DB: aegis
+      MERIDIAN_DB_PASSWORD: ${MERIDIAN_DB_PASSWORD:-meridian}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/compose/postgres-init:/docker-entrypoint-initdb.d:ro
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aegis -d aegis"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "96mb", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  qdrant:
+    image: qdrant/qdrant:v1.14.1
+    restart: unless-stopped
+    mem_limit: 384m
+    volumes: [qdrantdata:/qdrant/storage]
+    ports: ["127.0.0.1:6333:6333"]
+
+  opa:
+    image: openpolicyagent/opa:1.5.1-static
+    restart: unless-stopped
+    mem_limit: 96m
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "--log-level=error", "/policies"]
+    volumes: [./policies:/policies:ro]
+
+  # ------------------------------------------------------------------ AEGIS
+  migrate:
+    image: aegis/backend:dev
+    build: { context: ./backend }
+    command: ["sh", "-c", "aegis migrate && aegis bootstrap || true"]
+    environment: *aegis-env
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    image: aegis/backend:dev
+    restart: unless-stopped
+    mem_limit: 512m
+    command: ["aegis", "api", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *aegis-env
+      AEGIS_SERVICE_NAME: aegis-api
+    volumes:
+      - ./knowledge:/app/knowledge:ro
+      - ./scenarios:/app/scenarios:ro
+      - models:/data/models
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  worker:
+    image: aegis/backend:dev
+    restart: unless-stopped
+    mem_limit: 768m
+    command: ["aegis", "worker"]
+    environment:
+      <<: *aegis-env
+      AEGIS_SERVICE_NAME: aegis-worker
+    volumes:
+      - ./knowledge:/app/knowledge:ro
+      - models:/data/models
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  warden:
+    # The only component allowed to change the demo system. In Compose it controls Meridian through
+    # its admin API ("compose" executor); in Kubernetes it uses a namespace-scoped ServiceAccount.
+    image: aegis/backend:dev
+    restart: unless-stopped
+    mem_limit: 256m
+    command: ["aegis", "warden", "--host", "0.0.0.0", "--port", "8100"]
+    environment:
+      <<: *aegis-env
+      AEGIS_SERVICE_NAME: aegis-warden
+      AEGIS_WARDEN_EXECUTOR: ${AEGIS_WARDEN_EXECUTOR:-compose}
+      AEGIS_WARDEN_OPA_URL: http://opa:8181
+      AEGIS_WARDEN_MERIDIAN_TOKEN: ${MERIDIAN_ADMIN_TOKEN:-dev-only-meridian-admin-token}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    image: aegis/web:dev
+    build: { context: ./frontend }
+    restart: unless-stopped
+    mem_limit: 64m
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: [api]
+
+  # ------------------------------------------------------------------ observability (profile obs)
+  prometheus:
+    image: prom/prometheus:v3.4.1
+    profiles: [obs]
+    restart: unless-stopped
+    mem_limit: 384m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-lifecycle
+    volumes:
+      - ./observability/prometheus:/etc/prometheus:ro
+      - promdata:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    profiles: [obs]
+    restart: unless-stopped
+    mem_limit: 64m
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
+    volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    secrets:
+      - source: aegis_webhook_secret
+        target: /etc/alertmanager/secrets/webhook-secret
+    ports: ["127.0.0.1:9093:9093"]
+
+  loki:
+    image: grafana/loki:3.5.1
+    profiles: [obs]
+    restart: unless-stopped
+    mem_limit: 256m
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./observability/loki/loki.yml:/etc/loki/loki.yml:ro
+      - lokidata:/loki
+    ports: ["127.0.0.1:3100:3100"]
+
+  alloy:
+    image: grafana/alloy:v1.9.2
+    profiles: [obs]
+    restart: unless-stopped
+    mem_limit: 128m
+    command: ["run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./observability/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.128.0
+    profiles: [obs]
+    restart: unless-stopped
+    mem_limit: 256m
+    command: ["--config=/etc/otelcol/config.yml"]
+    volumes: [./observability/otel-collector/config.yml:/etc/otelcol/config.yml:ro]
+
+  jaeger:
+    image: jaegertracing/jaeger:2.8.0
+    profiles: [obs]
+    restart: unless-stopped
+    mem_limit: 256m
+    ports: ["127.0.0.1:16686:16686"]
+
+  grafana:
+    image: grafana/grafana:12.0.2
+    profiles: [obs]
+    restart: unless-stopped
+    mem_limit: 192m
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me-grafana}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_USERS_DEFAULT_THEME: dark
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3000:3000"]
+
+  # ------------------------------------------------------------------ Meridian demo system (profile demo)
+  gateway:
+    <<: *meridian
+    environment: { <<: *meridian-env, MERIDIAN_ROLE: gateway }
+    ports: ["127.0.0.1:8081:8080"]
+  catalog:
+    <<: *meridian
+    environment: { <<: *meridian-env, MERIDIAN_ROLE: catalog }
+  orders:
+    <<: *meridian
+    environment: { <<: *meridian-env, MERIDIAN_ROLE: orders }
+  inventory:
+    <<: *meridian
+    environment: { <<: *meridian-env, MERIDIAN_ROLE: inventory }
+  payments:
+    <<: *meridian
+    environment: { <<: *meridian-env, MERIDIAN_ROLE: payments }
+  psp-sim:
+    <<: *meridian
+    environment: { <<: *meridian-env, MERIDIAN_ROLE: psp-sim }
+
+  loadgen:
+    image: grafana/k6:1.1.0
+    profiles: [demo]
+    restart: unless-stopped
+    mem_limit: 128m
+    command: ["run", "--quiet", "--no-summary", "/scripts/checkout.js"]
+    environment:
+      MERIDIAN_URL: http://gateway:8080
+      BROWSE_RPS: ${LOAD_BROWSE_RPS:-8}
+      BUY_RPS: ${LOAD_BUY_RPS:-3}
+    volumes: [./demo/meridian/load:/scripts:ro]
+    depends_on: [gateway]
+
+  # ------------------------------------------------------------------ ML (profile ml)
+  sentinel:
+    image: aegis/backend:dev
+    profiles: [ml]
+    restart: unless-stopped
+    mem_limit: 512m
+    command: ["aegis", "sentinel"]
+    environment:
+      <<: *aegis-env
+      AEGIS_SERVICE_NAME: aegis-sentinel
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  mlflow:
+    image: aegis/backend:dev
+    profiles: [ml]
+    restart: unless-stopped
+    mem_limit: 384m
+    command: ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000", "--backend-store-uri", "sqlite:////data/mlflow/mlflow.db", "--default-artifact-root", "/data/mlflow/artifacts"]
+    volumes: [mlflowdata:/data/mlflow]
+    ports: ["127.0.0.1:5000:5000"]
+
+volumes:
+  pgdata:
+  redisdata:
+  qdrantdata:
+  promdata:
+  lokidata:
+  mlflowdata:
+  models:

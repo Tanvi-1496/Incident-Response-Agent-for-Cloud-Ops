@@ -53,3 +53,9 @@ desktop.ini
 .vscode/*
 !.vscode/extensions.json
 *.swp
+
+# Local Redis snapshots
+dump.rdb
+
+# Local secret files
+.secrets/
