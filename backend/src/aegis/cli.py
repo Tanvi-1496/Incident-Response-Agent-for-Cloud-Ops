@@ -162,6 +162,48 @@ def _eval_retrieval(args: argparse.Namespace) -> None:
     print(to_markdown(r))
 
 
+def _eval_anomaly(args: argparse.Namespace) -> None:
+    import json
+    from pathlib import Path
+
+    from aegis.core.logging import configure_logging
+    from aegis.sentinel.datasets import NAB_FILES, NAB_SUBSET, nab, synthetic
+    from aegis.sentinel.evaluate import evaluate, log_to_mlflow, stl_parity, to_markdown
+
+    configure_logging()
+    datasets = {"synthetic": synthetic(seed=args.seed)}
+    if args.nab or args.full_nab or args.stl_parity:
+        files = NAB_FILES if args.full_nab else NAB_SUBSET
+        try:
+            datasets["nab" if args.full_nab else "nab-subset"] = nab(files)
+        except Exception as e:  # offline: report it rather than silently dropping the dataset
+            print(f"NAB unavailable ({type(e).__name__}: {e}); evaluating the synthetic set only.")
+    if args.stl_parity:
+        series = [s for v in datasets.values() for s in v if s.period]
+        print(json.dumps(stl_parity(series, args.threshold, args.persistence), indent=2))
+        return
+    r = evaluate(
+        datasets,
+        threshold=args.threshold,
+        persistence=args.persistence,
+        checkpoint=args.checkpoint,
+        budget_s=args.budget_minutes * 60 if args.budget_minutes else None,
+        progress=True,
+    )
+    uri = log_to_mlflow(r) if r["complete"] else None
+    if args.json:
+        Path(args.json).write_text(json.dumps(r, indent=2), encoding="utf-8")
+    print(to_markdown(r))
+    if not r["complete"]:
+        print("Partial results are not logged to MLflow.")
+    else:
+        print(
+            f"Logged to MLflow at {uri}."
+            if uri
+            else "MLflow not configured (set MLFLOW_TRACKING_URI to log runs)."
+        )
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="aegis", description="AEGIS command line")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -208,6 +250,23 @@ def main(argv: list[str] | None = None) -> None:
     er.add_argument("--in-memory", action="store_true", help="use the in-process vector store, not Qdrant")
     er.add_argument("--json", help="also write the full result as JSON to this path")
     er.set_defaults(func=_eval_retrieval)
+    ea = ev.add_parser("anomaly", help="precision, recall, F1 and delay for each Sentinel detector")
+    ea.add_argument(
+        "--nab", action="store_true", help="add a representative NAB subset (downloaded, AGPL-3.0 data)"
+    )
+    ea.add_argument(
+        "--full-nab", action="store_true", help="all 24 selected NAB series (slow; use --checkpoint)"
+    )
+    ea.add_argument("--checkpoint", help="JSONL file of per-series results; re-running with it resumes")
+    ea.add_argument("--budget-minutes", type=float, default=15.0, help="stop starting new series after this")
+    ea.add_argument(
+        "--stl-parity", action="store_true", help="compare robust and fast STL on seasonal series"
+    )
+    ea.add_argument("--threshold", type=float, default=4.0)
+    ea.add_argument("--persistence", type=int, default=2)
+    ea.add_argument("--seed", type=int, default=42)
+    ea.add_argument("--json", help="also write the full result as JSON to this path")
+    ea.set_defaults(func=_eval_anomaly)
 
     args = p.parse_args(argv)
     args.func(args)
