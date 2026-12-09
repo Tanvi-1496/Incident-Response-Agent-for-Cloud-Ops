@@ -37,6 +37,17 @@
     text-transform: uppercase;
     color: var(--color-ink-3);
   }
+  /* Incident report (paper mode): serif headings, sans body, mono for keys and values. */
+  .report { font-family: var(--font-sans); font-size: 14px; line-height: 22px; }
+  .report h1 { font-family: var(--font-serif); font-size: 30px; line-height: 36px; margin: 0 0 12px; }
+  .report h2 { font-family: var(--font-serif); font-size: 22px; line-height: 28px; margin: 28px 0 8px; padding-top: 12px; border-top: 1px solid currentColor; }
+  .report p, .report ul, .report table, .report blockquote { margin: 0 0 12px; }
+  .report ul { list-style: disc; padding-left: 20px; }
+  .report blockquote { border-left: 3px solid var(--color-copper); padding-left: 12px; font-style: italic; }
+  .report code { font-family: var(--font-mono); font-size: 12px; }
+  .report table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .report th, .report td { text-align: left; vertical-align: top; padding: 4px 8px; border-bottom: 1px solid rgb(0 0 0 / 0.15); }
+  .report th { font-family: var(--font-mono); font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; }
   .hatch-signal {
     background-image: repeating-linear-gradient(135deg, rgb(200 242 90 / 0.18) 0 2px, transparent 2px 6px);
   }

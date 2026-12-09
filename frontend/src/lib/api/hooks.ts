@@ -1,0 +1,153 @@
+import { useEffect } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "./client";
+import { stream } from "@/lib/sse";
+import type {
+  Action, AgentRun, AnalyticsSummary, BlastRadius, DecisionGraph, Topology, Evidence, EvidenceDetail, Hypothesis, Incident, IncidentEvent, Page,
+  ReplayResult, Report,
+} from "./types";
+
+export const qk = {
+  incidents: (filter: Record<string, unknown>) => ["incidents", filter] as const,
+  incident: (key: string) => ["incident", key] as const,
+  part: (key: string, part: string) => ["incident", key, part] as const,
+  evidence: (ekey: string) => ["evidence", ekey] as const,
+};
+
+export function useIncidents(filter: { state?: "open" | "closed" | "all"; q?: string; status?: string[] }) {
+  return useQuery({
+    queryKey: qk.incidents(filter),
+    queryFn: () => api<Page<Incident>>("/incidents", { query: { ...filter, limit: 200 } }),
+  });
+}
+
+export function useTopology() {
+  return useQuery({ queryKey: ["topology"], queryFn: () => api<Topology>("/topology"), retry: false });
+}
+
+export function useTopologyRefresh() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<Topology>("/topology/refresh", { method: "POST" }),
+    onSuccess: (t) => qc.setQueryData(["topology"], t),
+  });
+}
+
+export const useBlastRadius = (key: string) => usePart<BlastRadius>(key, "blast-radius");
+
+export function useAnalytics(days: number) {
+  return useQuery({
+    queryKey: ["analytics", days],
+    queryFn: () => api<AnalyticsSummary>("/analytics/summary", { query: { days } }),
+  });
+}
+
+export function useIncident(key: string) {
+  return useQuery({ queryKey: qk.incident(key), queryFn: () => api<Incident>(`/incidents/${key}`) });
+}
+
+function usePart<T>(key: string, part: string) {
+  return useQuery({ queryKey: qk.part(key, part), queryFn: () => api<T>(`/incidents/${key}/${part}`) });
+}
+
+export const useEvents = (key: string) => usePart<IncidentEvent[]>(key, "events");
+export const useHypotheses = (key: string) => usePart<Hypothesis[]>(key, "hypotheses");
+export const useEvidence = (key: string) => usePart<Evidence[]>(key, "evidence");
+export const useAgentRuns = (key: string) => usePart<AgentRun[]>(key, "agents");
+export const useActions = (key: string) => usePart<Action[]>(key, "actions");
+export const useReports = (key: string) => usePart<Report[]>(key, "reports");
+export const useDecisionGraph = (key: string) => usePart<DecisionGraph>(key, "decision-graph");
+
+export function useEvidenceDetail(ekey: string | null) {
+  return useQuery({
+    queryKey: qk.evidence(ekey ?? ""),
+    queryFn: () => api<EvidenceDetail>(`/evidence/${ekey}`),
+    enabled: !!ekey,
+    staleTime: Infinity, // stored evidence never changes
+  });
+}
+
+/** Actions awaiting a decision, across open incidents (the Approval Center queue). */
+export function usePendingApprovals() {
+  return useQuery({
+    queryKey: ["approvals"],
+    queryFn: async () => {
+      const page = await api<Page<Incident>>("/incidents", { query: { status: ["approval_pending"], limit: 100 } });
+      const lists = await Promise.all(
+        page.items.map(async (inc) => (await api<Action[]>(`/incidents/${inc.key}/actions`)).map((a) => ({ incident: inc, action: a }))),
+      );
+      return lists.flat().filter((x) => x.action.status === "approval_pending");
+    },
+  });
+}
+
+export function useReplay() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (ekey: string) => api<ReplayResult>(`/evidence/${ekey}/replay`, { method: "POST" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["incident"] }),
+  });
+}
+
+export function useDecision(incidentKey: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { action: Action; decision: "approve" | "reject"; reason: string; authoriseHigh?: boolean }) =>
+      api<Action>(`/actions/${v.action.key}/${v.decision}`, {
+        method: "POST",
+        body:
+          v.decision === "approve"
+            ? { action_digest: v.action.action_digest, reason: v.reason, authorise_high: !!v.authoriseHigh }
+            : { reason: v.reason },
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.incident(incidentKey) });
+      void qc.invalidateQueries({ queryKey: ["approvals"] });
+      void qc.invalidateQueries({ queryKey: ["analytics"] });
+      void qc.invalidateQueries({ queryKey: ["topology"] });
+      void qc.invalidateQueries({ queryKey: ["incidents"] });
+    },
+  });
+}
+
+export function useIncidentCommand(incidentKey: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (path: "acknowledge" | "investigate" | "remediate") =>
+      api<unknown>(`/incidents/${incidentKey}/${path}`, { method: "POST" }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.incident(incidentKey) }),
+  });
+}
+
+/**
+ * Keep queries fresh from the SSE stream: any event naming an incident refetches that incident's data.
+ * The stream is a hint; the API remains the source of truth.
+ */
+export function useLiveInvalidation() {
+  const qc = useQueryClient();
+  useEffect(() => {
+    // Coalesce bursts (an investigation emits dozens of events a second) into one refetch per 750 ms.
+    const pending = new Set<string>();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const flush = () => {
+      timer = null;
+      for (const k of pending) {
+        void qc.invalidateQueries({ queryKey: k === "*" ? ["incident"] : qk.incident(k) });
+      }
+      pending.clear();
+      void qc.invalidateQueries({ queryKey: ["incidents"] });
+      void qc.invalidateQueries({ queryKey: ["approvals"] });
+      void qc.invalidateQueries({ queryKey: ["analytics"] });
+      void qc.invalidateQueries({ queryKey: ["topology"] });
+    };
+    const unsubscribe = stream.subscribe((e) => {
+      const key = (e.data.incident ?? e.data.key) as string | undefined;
+      pending.add(typeof key === "string" && key.startsWith("INC-") ? key : "*");
+      timer ??= setTimeout(flush, 750);
+    });
+    return () => {
+      unsubscribe();
+      if (timer) clearTimeout(timer);
+    };
+  }, [qc]);
+}

@@ -22,7 +22,7 @@ export function ConnectionIndicator() {
   return (
     <span className="inline-flex items-center gap-1.5 font-mono text-xs" aria-live="polite">
       <span aria-hidden="true" className={c.cls}>{c.glyph}</span>
-      <span className="text-ink-3">stream</span>
+      <span className="hidden text-ink-3 sm:inline">stream</span>
       <span className={c.cls}>{c.label.toLowerCase()}</span>
     </span>
   );
@@ -40,17 +40,21 @@ export function TopBar({ mode }: { mode: DataMode | null }) {
       <button
         type="button"
         onClick={() => setPalette(true)}
+        aria-label="Search pages and actions"
         className={cn(
-          "flex h-8 w-full max-w-md items-center gap-2 rounded-xs border border-line px-2.5 text-left text-sm text-ink-3",
+          "flex h-8 w-8 shrink-0 items-center justify-center gap-2 rounded-xs border border-line text-left text-sm text-ink-3",
+          "sm:w-full sm:max-w-md sm:shrink sm:justify-start sm:px-2.5",
           "hover:border-line-strong",
         )}
       >
         <Search size={14} aria-hidden />
-        <span className="flex-1">Search pages and actions</span>
-        <Kbd>Ctrl</Kbd>
-        <Kbd>K</Kbd>
+        <span className="hidden flex-1 sm:inline">Search pages and actions</span>
+        <span className="hidden gap-1 sm:flex">
+          <Kbd>Ctrl</Kbd>
+          <Kbd>K</Kbd>
+        </span>
       </button>
-      <div className="ml-auto flex items-center gap-4">
+      <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-4">
         {mode && <ModeBanner mode={mode} />}
         <ConnectionIndicator />
         {user && (

@@ -5,6 +5,13 @@ import { LoginPage } from "@/pages/LoginPage";
 import { DesignGallery } from "@/pages/DesignGallery";
 import { PlannedPage } from "@/pages/PlannedPage";
 import { NotFound } from "@/pages/NotFound";
+import { IncidentsPage } from "@/pages/incidents/IncidentsPage";
+import { WorkspacePage } from "@/pages/workspace/WorkspacePage";
+import { ReportPage } from "@/pages/workspace/ReportPage";
+import { ApprovalsPage } from "@/pages/ApprovalsPage";
+import { CommandCenterPage } from "@/pages/CommandCenterPage";
+import { AgentsPage } from "@/pages/agents/AgentsPage";
+import { TopologyPage } from "@/pages/topology/TopologyPage";
 
 export const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
@@ -15,13 +22,14 @@ export const router = createBrowserRouter([
       </RequireAuth>
     ),
     children: [
-      { index: true, element: <PlannedPage title="Command Center" phase={11} sources={["/overview", "/analytics/summary"]} /> },
-      { path: "incidents", element: <PlannedPage title="Live Incidents" phase={11} sources={["/incidents", "SSE /stream"]} /> },
-      { path: "incidents/:key", element: <PlannedPage title="Investigation Workspace" phase={11} sources={["/incidents/{key}", "/incidents/{key}/evidence"]} /> },
-      { path: "approvals", element: <PlannedPage title="Approvals" phase={11} sources={["/actions"]} /> },
+      { index: true, element: <CommandCenterPage /> },
+      { path: "incidents", element: <IncidentsPage /> },
+      { path: "incidents/:key", element: <WorkspacePage /> },
+      { path: "incidents/:key/report", element: <ReportPage /> },
+      { path: "approvals", element: <ApprovalsPage /> },
       { path: "rca", element: <PlannedPage title="RCA Explorer" phase={11} sources={["/rca/hypotheses"]} /> },
-      { path: "agents", element: <PlannedPage title="Agents" phase={11} sources={["/agents/stats"]} /> },
-      { path: "topology", element: <PlannedPage title="Topology" phase={11} sources={["/topology"]} /> },
+      { path: "agents", element: <AgentsPage /> },
+      { path: "topology", element: <TopologyPage /> },
       { path: "metrics", element: <PlannedPage title="Metrics" phase={11} sources={["/telemetry/metrics/query"]} /> },
       { path: "logs", element: <PlannedPage title="Logs" phase={11} sources={["/telemetry/logs/templates"]} /> },
       { path: "history", element: <PlannedPage title="History" phase={11} sources={["/incidents/search"]} /> },

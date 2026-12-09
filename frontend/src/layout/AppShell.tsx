@@ -7,6 +7,7 @@ import { CommandPalette } from "@/components/ui/CommandPalette";
 import { Toaster } from "@/components/ui/Toaster";
 import { useUi } from "@/stores/ui";
 import { api } from "@/lib/api/client";
+import { useLiveInvalidation } from "@/lib/api/hooks";
 import type { DataMode } from "@/lib/domain";
 import { Wordmark } from "@/components/brand/Logo";
 
@@ -16,6 +17,7 @@ interface SystemStatus {
 
 export function AppShell() {
   const { mobileNavOpen, setMobileNav } = useUi();
+  useLiveInvalidation();
   const status = useQuery({
     queryKey: ["system", "status"],
     queryFn: () => api<SystemStatus>("/system/status"),
