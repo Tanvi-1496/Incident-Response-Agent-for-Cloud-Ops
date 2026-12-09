@@ -1,0 +1,109 @@
+/*
+ * AEGIS design tokens — "Obsidian & Ivory".
+ * Rationale and contrast figures: docs/design/design-system.md.
+ * Declared in @theme so Tailwind generates utilities (bg-canvas, text-ink, border-line …)
+ * and every token is also a CSS variable that paper mode can override.
+ */
+@theme {
+  --color-*: initial;
+  --color-canvas: #0e0f0c;
+  --color-surface-1: #161712;
+  --color-surface-2: #1e201a;
+  --color-surface-3: #272a22;
+  --color-line: #3a3d33;
+  --color-line-strong: #666a5b;
+  --color-ink: #ede8da;
+  --color-ink-2: #b8b3a2;
+  --color-ink-3: #8c8878;
+
+  --color-signal: #c8f25a;
+  --color-copper: #d08a5c;
+  --color-healthy: #6cc08c;
+  --color-warning: #e6ae45;
+  --color-critical: #f2683f;
+  --color-info: #93b8b2;
+  --color-resolved: #a7b29a;
+
+  --color-signal-dim: rgb(200 242 90 / 0.14);
+  --color-copper-dim: rgb(208 138 92 / 0.14);
+  --color-healthy-dim: rgb(108 192 140 / 0.14);
+  --color-warning-dim: rgb(230 174 69 / 0.14);
+  --color-critical-dim: rgb(242 104 63 / 0.14);
+  --color-info-dim: rgb(147 184 178 / 0.14);
+  --color-resolved-dim: rgb(167 178 154 / 0.14);
+  --color-transparent: transparent;
+
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --font-serif: "Instrument Serif", ui-serif, Georgia, serif;
+
+  --text-micro: 11px;
+  --text-micro--line-height: 16px;
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 20px;
+  --text-base: 14px;
+  --text-base--line-height: 20px;
+  --text-lg: 16px;
+  --text-lg--line-height: 24px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-display-sm: 28px;
+  --text-display-sm--line-height: 32px;
+  --text-display-md: 40px;
+  --text-display-md--line-height: 44px;
+  --text-display-lg: 56px;
+  --text-display-lg--line-height: 60px;
+
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.45);
+
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 1024px;
+  --breakpoint-lg: 1440px;
+  --breakpoint-xl: 1920px;
+
+  --animate-spin-slow: spin 1.6s linear infinite;
+  --animate-pulse-soft: pulse-soft 2s var(--ease-out) infinite;
+  --animate-trace: trace 1.4s var(--ease-out) 1 both;
+  @keyframes trace {
+    from { stroke-dashoffset: 1; }
+    to { stroke-dashoffset: 0; }
+  }
+  @keyframes pulse-soft {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+  }
+}
+
+:root {
+  --dur-1: 120ms;
+  --dur-2: 200ms;
+  --dur-3: 360ms;
+}
+
+/* Paper mode: postmortems, reports, print. Contrast figures in design-system.md §2.3. */
+[data-theme="paper"] {
+  --color-canvas: #f4f0e6;
+  --color-surface-1: #fbf8f1;
+  --color-surface-2: #ece7da;
+  --color-surface-3: #e3ddcd;
+  --color-line: #d6cfbd;
+  --color-line-strong: #8f8a79;
+  --color-ink: #1a1b16;
+  --color-ink-2: #4a4a40;
+  --color-ink-3: #5e5d52;
+  --color-critical: #b23a16;
+  --color-healthy: #2f6b45;
+  --color-warning: #8a5a00;
+  --color-copper: #8c4f26;
+  --color-signal: #4d6b00;
+  --color-info: #2f5d57;
+  --color-resolved: #4f5a43;
+}
