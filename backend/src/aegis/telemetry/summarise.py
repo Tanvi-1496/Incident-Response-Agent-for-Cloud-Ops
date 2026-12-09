@@ -37,7 +37,15 @@ def _iso(ts: float | None) -> str | None:
 
 MIN_BASELINE_POINTS = 4
 # Smallest change worth calling a shift, per unit: guards against huge z-scores on flat, near-zero baselines.
-ABS_FLOOR = {"ratio": 0.01, "s": 0.05, "bytes": 20e6, "cores": 0.05, "req/s": 0.2, "err/s": 0.1}
+ABS_FLOOR = {
+    "ratio": 0.01,
+    "s": 0.05,
+    "bytes": 20e6,
+    "cores": 0.05,
+    "req/s": 0.2,
+    "err/s": 0.1,
+    "lines/s": 0.2,
+}
 
 
 def series_stats(
@@ -76,7 +84,8 @@ def series_stats(
         p = 1.0
     out["p_value"] = p if not math.isnan(p) else 1.0
     # Onset: first current point beyond the baseline band, sustained for at least two points.
-    hi, lo = med + 3 * scale, med - 3 * scale
+    band = max(3 * scale, ABS_FLOOR.get(unit, 0.0))
+    hi, lo = med + band, med - band
     onset = None
     pts = [(t, v) for t, v in points if t >= anchor - 300]
 
@@ -91,8 +100,7 @@ def series_stats(
         if bad(pts[i][1]) and bad(pts[i + 1][1]):
             onset = pts[i][0]
             break
-    out["onset"] = _iso(onset)
-    out["onset_ts"] = onset
+    out["onset"] = out["onset_ts"] = None
     shifted = (
         out["p_value"] < 0.01
         and abs(out["robust_z"]) >= 3
@@ -101,6 +109,8 @@ def series_stats(
     direction = "up" if out["current_mean"] > bmean else "down"
     worse = shifted and (worse_when == "either" or (worse_when == "higher") == (direction == "up"))
     out["verdict"] = "degraded" if worse else "shifted" if shifted else "normal"
+    if shifted:  # an onset is only meaningful for a signal that actually moved
+        out["onset"], out["onset_ts"] = _iso(onset), onset
     out["direction"] = direction
     return out
 

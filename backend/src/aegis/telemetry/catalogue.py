@@ -151,9 +151,10 @@ _T = [
         "log_volume_by_level",
         "log",
         "loki",
-        "Log lines per minute by level",
-        'sum by (level) (count_over_time({service="{service}"} | json [1m]))',
+        "Log lines per second by level",
+        'sum by (level) (count_over_time({service="{service}"} | json [1m])) / 60',
         ("service",),
+        "lines/s",
     ),
     QueryTemplate(
         "logs_matching",

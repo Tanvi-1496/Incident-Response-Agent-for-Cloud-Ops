@@ -221,8 +221,8 @@ async def replay_evidence(key: str, backend: TelemetryBackend | None = None) -> 
         item = (await db.execute(select(EvidenceItem).where(EvidenceItem.key == key))).scalar_one_or_none()
         if item is None:
             raise KeyError(key)
-        if not item.template:
-            raise TemplateError("evidence was not produced by a catalogue query")
+        if not item.template or item.template.startswith("test:"):
+            raise TemplateError("derived evidence is replayed through the evidence it cites")
         params = {k: v for k, v in item.params.items() if k not in ("step_s", "anchor")}
         step = int(item.params.get("step_s", 15))
         anchor = datetime.fromisoformat(item.params["anchor"])
@@ -241,3 +241,40 @@ async def replay_evidence(key: str, backend: TelemetryBackend | None = None) -> 
         it.last_replay_digest = digest
         it.last_replayed_at = now
     return ReplayResult(key, stored_digest, digest, digest == stored_digest, then, now_summary, now)
+
+
+async def record_derived(
+    incident_id: uuid.UUID,
+    captured_by: str,
+    name: str,
+    description: str,
+    params: dict[str, Any],
+    result: dict[str, Any],
+    summary: str,
+    cites: list[str],
+) -> str:
+    """Store evidence computed from other evidence (a falsification-test verdict, for instance).
+
+    Derived evidence is not re-executed directly: replaying it means replaying the evidence it cites, which is
+    recorded in ``result["cites"]``.
+    """
+    body = redact_obj({**result, "cites": cites})
+    async with session_scope() as db:
+        seq = (await db.execute(select(evidence_seq.next_value()))).scalar_one()
+        key = f"EV-{seq:06d}"
+        db.add(
+            EvidenceItem(
+                key=key,
+                incident_id=incident_id,
+                kind="test",
+                source="aegis",
+                template=f"test:{name}",
+                query=description,
+                params=params,
+                result=body,
+                result_digest=sha256_of(body),
+                summary=summary[:2000],
+                captured_by=captured_by,
+            )
+        )
+    return key
