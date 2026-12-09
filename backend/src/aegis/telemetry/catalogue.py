@@ -34,6 +34,10 @@ class QueryTemplate:
     # Direction in which the signal is "bad": used for baseline comparisons.
     worse_when: Literal["higher", "lower", "either"] = "higher"
     defaults: dict[str, str] = field(default_factory=dict)
+    # USE-method saturation: the level at which the resource is full. A bounded, quantised signal (a 5-slot
+    # pool moves in 20 % steps) can sit at capacity without looking unusual to a z-score; time spent at
+    # capacity is the meaningful test.
+    saturation: float | None = None
 
     def render(self, params: dict[str, str]) -> str:
         values = {**self.defaults, **params}
@@ -116,6 +120,7 @@ _T = [
         'service:db_pool:utilisation{service="{service}"}',
         ("service",),
         "ratio",
+        saturation=0.99,
     ),
     QueryTemplate(
         "upstream_errors",

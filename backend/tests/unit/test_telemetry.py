@@ -197,3 +197,18 @@ def test_noise_alone_does_not_trip_the_worst_segment() -> None:
     st = series_stats(pts, anchor=120 * 15.0, worse_when="higher", unit="ratio")
     assert st["verdict"] == "normal"
     assert "peak_mean" not in st
+
+
+def test_quantised_pool_at_capacity_is_degraded_by_saturation() -> None:
+    from aegis.telemetry.summarise import series_stats
+
+    # Live pattern: a 5-slot pool idles at 40-80 % and, under a leak, sits at 100 % most of the time.
+    base = [[float(t), [0.4, 0.6, 0.8, 0.6][t // 15 % 4]] for t in range(0, 1800, 15)]
+    cur = [[float(t), 1.0 if t // 15 % 3 else 0.8] for t in range(1800, 2400, 15)]
+    sat = series_stats(base + cur, 1800.0, "higher", "ratio", saturation=0.99)
+    assert sat["verdict"] == "degraded" and sat["saturated_fraction"] > 0.6
+    assert sat["baseline_saturated_fraction"] == 0.0
+    healthy = series_stats(
+        base + [[float(t), 0.6] for t in range(1800, 2400, 15)], 1800.0, "higher", "ratio", 0.99
+    )
+    assert healthy["verdict"] == "normal"

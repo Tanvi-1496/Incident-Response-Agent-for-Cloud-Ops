@@ -61,3 +61,14 @@ def test_request_spotlights_and_redacts_alert_data() -> None:
 async def test_runs_offline_through_router() -> None:
     res = await LLMRouter().run(triage_request(_ctx(ORDERS)))
     assert res.provider == "heuristic" and isinstance(res.value, TriageOutput)
+
+
+def test_specific_alert_outranks_generic_ones() -> None:
+    out = heuristic_triage(
+        _ctx(
+            AlertView(alertname="AnomalousErrorRate", service="inventory", severity="sev3"),
+            AlertView(alertname="HighErrorRate", service="inventory", severity="sev2"),
+            AlertView(alertname="DatabasePoolSaturated", service="inventory", severity="sev3"),
+        )
+    )
+    assert out.suspected_fault_classes[0] == "db_pool_exhaustion"

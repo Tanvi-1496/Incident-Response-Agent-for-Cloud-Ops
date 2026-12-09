@@ -68,8 +68,16 @@ def _worst_segment(pts: list[tuple[float, float]], worse_when: str) -> list[floa
     return best
 
 
+SATURATED_MIN_FRACTION = 0.25  # at capacity for at least a quarter of the current window …
+SATURATED_MIN_INCREASE = 0.20  # … and at least 20 points more often than in the baseline
+
+
 def series_stats(
-    points: list[list[float]], anchor: float, worse_when: str = "higher", unit: str = ""
+    points: list[list[float]],
+    anchor: float,
+    worse_when: str = "higher",
+    unit: str = "",
+    saturation: float | None = None,
 ) -> dict[str, Any]:
     """Compare the window before ``anchor`` (baseline) with the window from ``anchor`` on (current)."""
     base = [v for t, v in points if t < anchor and not math.isnan(v)]
@@ -151,6 +159,19 @@ def series_stats(
                 out["recovered"] = not bad(out["last"])
                 if onset is None:
                     onset = next((t for t, v in pts if bad(v)), None)
+    if saturation is not None:
+        sat_b = sum(v >= saturation for v in base) / len(base)
+        sat_c = sum(v >= saturation for v in cur) / len(cur)
+        seg = _worst_segment([(t, v) for t, v in points if t >= anchor and not math.isnan(v)], "higher")
+        sat_peak = sum(v >= saturation for v in seg) / len(seg) if seg else 0.0
+        out["saturated_fraction"], out["baseline_saturated_fraction"] = sat_c, sat_b
+        sat = max(sat_c, sat_peak)
+        if sat >= SATURATED_MIN_FRACTION and sat - sat_b >= SATURATED_MIN_INCREASE:
+            shifted = worse = True
+            direction = "up"
+            out["saturated_peak_fraction"] = sat_peak
+            if onset is None:
+                onset = next((t for t, v in pts if t >= anchor and v >= saturation), None)
     out["verdict"] = "degraded" if worse else "shifted" if shifted else "normal"
     if shifted:  # an onset is only meaningful for a signal that actually moved
         out["onset"], out["onset_ts"] = _iso(onset), onset
@@ -173,7 +194,7 @@ def summarise(
             }
         per = []
         for s in series:
-            st = series_stats(s["points"], a, t.worse_when, t.unit)
+            st = series_stats(s["points"], a, t.worse_when, t.unit, t.saturation)
             label = s["labels"].get("peer") or s["labels"].get("level") or s["labels"].get("version") or ""
             per.append({"labels": s["labels"], "label": label, **st})
         if t.name == "build_info":
@@ -208,6 +229,12 @@ def summarise(
                 f"(max {_fmt(worst['current_max'], u)}"
                 + (f", worst 2 min {_fmt(worst['peak_mean'], u)}" if "peak_mean" in worst else "")
                 + f"), {worst['verdict']}"
+                + (
+                    f", at capacity {worst['saturated_fraction']:.0%} of the time "
+                    f"(baseline {worst['baseline_saturated_fraction']:.0%})"
+                    if worst.get("saturated_fraction")
+                    else ""
+                )
                 + (", since recovered" if worst.get("recovered") else "")
                 + (f", onset {worst['onset']}" if worst.get("onset") else "")
                 + (f", p={worst['p_value']:.1g}" if worst["verdict"] != "normal" else "")

@@ -54,11 +54,17 @@ def heuristic_triage(ctx: IncidentContext) -> TriageOutput:
     primary = next((s for s in origins if s not in callers), None) or (origins[0] if origins else ctx.service)
 
     # Fault priors from the origin's alerts rank ahead of symptoms seen on its callers.
-    faults: list[FaultClass] = []
+    # A specific alert (DatabasePoolSaturated → one mechanism) is stronger evidence than a generic one
+    # (HighErrorRate → many): each alert spreads one vote over its candidate mechanisms. Alerts on other
+    # services (callers seeing the origin fail) locate the origin rather than describe its mechanism: they
+    # keep their classes on the list but do not move the ranking. Ties keep first-seen order.
+    votes: dict[FaultClass, float] = {}
     for a in sorted(firing, key=lambda a: a.service != primary):
-        for f in ALERT_FAULT_PRIORS.get(a.alertname, []):
-            if f not in faults:
-                faults.append(f)
+        priors = ALERT_FAULT_PRIORS.get(a.alertname, [])
+        for f in priors:
+            votes[f] = votes.get(f, 0.0) + (1.0 if a.service == primary else 0.0) / len(priors)  # type: ignore[index]
+    order = list(votes)
+    faults: list[FaultClass] = sorted(votes, key=lambda f: (-votes[f], order.index(f)))
     if not faults:
         faults = ["unknown"]
 
