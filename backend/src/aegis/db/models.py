@@ -201,6 +201,7 @@ class ActionProposal(UUIDPk, Timestamped, Base):
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     rollback: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     executed_at: Mapped[datetime | None]
+    plan_thread: Mapped[str | None] = mapped_column(String(80))  # remediation graph thread awaiting approval
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), default=utcnow, onupdate=utcnow)
 
 

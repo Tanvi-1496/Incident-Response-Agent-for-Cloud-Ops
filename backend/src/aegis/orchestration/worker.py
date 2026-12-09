@@ -19,13 +19,15 @@ import uuid
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
+from redis.exceptions import RedisError
 from sqlalchemy import select
 
 from aegis.core.config import get_settings
+from aegis.core.heartbeat import beat
 from aegis.core.logging import configure_logging, get_logger
 from aegis.db.models import Incident
 from aegis.db.session import dispose_engine, session_scope
-from aegis.events.bus import JOBS_GROUP, JOBS_STREAM, close_redis, ensure_job_group, get_redis
+from aegis.events.bus import JOBS_GROUP, JOBS_STREAM, close_redis, enqueue_job, ensure_job_group, get_redis
 from aegis.incidents import service
 from aegis.incidents.lifecycle import Status, can_transition
 from aegis.orchestration.graph import build_graph
@@ -40,10 +42,37 @@ def _pg_dsn(url: str) -> str:
 
 
 class Investigator:
-    """Owns the compiled graph and its checkpointer."""
+    """Owns the compiled graphs (investigation and remediation) and their checkpointer."""
 
     def __init__(self, checkpointer: Any | None = None) -> None:
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        from aegis.remediation.graph import build_remediation_graph
+
         self.graph = build_graph().compile(checkpointer=checkpointer)
+        # Remediation suspends for human approval, so it always needs a checkpointer; in-memory only in tests.
+        self.remediation = build_remediation_graph().compile(checkpointer=checkpointer or InMemorySaver())
+
+    async def remediate(self, incident_key: str) -> dict[str, Any]:
+        thread = f"rem:{incident_key}:{uuid.uuid4().hex[:8]}"
+        cfg: RunnableConfig = {"configurable": {"thread_id": thread}, "recursion_limit": 30}
+        result: dict[str, Any] = await self.remediation.ainvoke(
+            {"incident_key": incident_key, "thread_id": thread}, cfg
+        )
+        result["thread_id"] = thread
+        return result
+
+    async def resume(self, thread: str, decision: dict[str, Any]) -> dict[str, Any]:
+        from langgraph.types import Command
+
+        cfg: RunnableConfig = {"configurable": {"thread_id": thread}, "recursion_limit": 30}
+        snap = await self.remediation.aget_state(cfg)
+        if "await_approval" not in (snap.next or ()):
+            # Redelivered job, or the plan was superseded: never act on a decision twice.
+            log.warning("worker.no_pending_approval", thread=thread)
+            return {"skipped": True}
+        result: dict[str, Any] = await self.remediation.ainvoke(Command(resume=decision), cfg)
+        return result
 
     async def investigate(self, incident_key: str, rerun: bool = False) -> dict[str, Any]:
         thread = f"{incident_key}:{uuid.uuid4().hex[:8]}"
@@ -77,12 +106,10 @@ async def handle_job(inv: Investigator, kind: str, payload: dict[str, Any]) -> N
             result = await asyncio.wait_for(
                 inv.investigate(key, bool(payload.get("rerun"))), timeout=s.investigation_timeout_s
             )
-            log.info(
-                "worker.investigation_done",
-                incident=key,
-                outcome=result.get("conclusion", {}).get("outcome"),
-                thread=result["thread_id"],
-            )
+            outcome = result.get("conclusion", {}).get("outcome")
+            log.info("worker.investigation_done", incident=key, outcome=outcome, thread=result["thread_id"])
+            if outcome == "root_cause_identified" and s.auto_plan_remediation:
+                await enqueue_job("remediate", {"incident": key})
         except TimeoutError:
             await _fail(key, f"investigation exceeded {s.investigation_timeout_s}s")
         except Exception as e:
@@ -90,6 +117,23 @@ async def handle_job(inv: Investigator, kind: str, payload: dict[str, Any]) -> N
             await _fail(key, f"investigation error: {type(e).__name__}: {str(e)[:300]}")
         finally:
             await r.delete(lock)
+        return
+    if kind == "remediate":
+        key = str(payload["incident"])
+        try:
+            await inv.remediate(key)
+        except Exception as e:
+            log.exception("worker.remediation_crashed", incident=key)
+            await _fail(key, f"remediation error: {type(e).__name__}: {str(e)[:300]}")
+        return
+    if kind == "approval":
+        # The API validated the decision (role, TTL, digest) and recorded it before enqueueing this job.
+        key = str(payload["incident"])
+        try:
+            await inv.resume(str(payload["thread"]), dict(payload["decision"]))
+        except Exception as e:
+            log.exception("worker.remediation_crashed", incident=key)
+            await _fail(key, f"remediation error: {type(e).__name__}: {str(e)[:300]}")
         return
     if kind == "memorise":
         from aegis.knowledge.memory import memorise_incident  # Phase 7
@@ -111,23 +155,45 @@ async def run_worker() -> None:
         with contextlib.suppress(NotImplementedError):  # not available on Windows event loops
             loop.add_signal_handler(sig, stop.set)
 
+    # Jobs run concurrently (bounded): a remediation waiting out its recovery window must not hold up
+    # the next investigation. Each job is acknowledged only after it has been handled.
+    slots = asyncio.Semaphore(s.worker_concurrency)
+    running: set[asyncio.Task[None]] = set()
+
+    async def one(inv: Investigator, msg_id: str, fields: dict[str, str]) -> None:
+        try:
+            await handle_job(inv, fields.get("kind", ""), json.loads(fields.get("payload", "{}")))
+        except Exception:
+            log.exception("worker.job_failed", id=msg_id)
+        finally:
+            slots.release()
+            await r.xack(JOBS_STREAM, JOBS_GROUP, msg_id)
+
     async def serve(inv: Investigator) -> None:
         log.info("worker.started", consumer=consumer)
         claimed = await r.xautoclaim(JOBS_STREAM, JOBS_GROUP, consumer, CLAIM_IDLE_MS, "0-0", count=50)
         backlog: list[Any] = list(claimed[1]) if claimed else []
         while not stop.is_set():
+            beat()
             if backlog:
                 entries, backlog = backlog, []
             else:
-                resp: Any = await r.xreadgroup(JOBS_GROUP, consumer, {JOBS_STREAM: ">"}, count=4, block=5000)
+                try:
+                    resp: Any = await r.xreadgroup(
+                        JOBS_GROUP, consumer, {JOBS_STREAM: ">"}, count=4, block=5000
+                    )
+                except (RedisError, OSError) as e:  # transient: Redis restarting, network blip
+                    log.warning("worker.redis_unavailable", error=f"{type(e).__name__}: {e}"[:200])
+                    await asyncio.sleep(2)
+                    continue
                 entries = [e for _, msgs in (resp or []) for e in msgs]
             for msg_id, fields in entries:
-                try:
-                    await handle_job(inv, fields.get("kind", ""), json.loads(fields.get("payload", "{}")))
-                except Exception:
-                    log.exception("worker.job_failed", id=msg_id)
-                finally:
-                    await r.xack(JOBS_STREAM, JOBS_GROUP, msg_id)
+                await slots.acquire()
+                t = asyncio.create_task(one(inv, msg_id, fields))
+                running.add(t)
+                t.add_done_callback(running.discard)
+        if running:
+            await asyncio.wait(running, timeout=30)
 
     try:
         from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver

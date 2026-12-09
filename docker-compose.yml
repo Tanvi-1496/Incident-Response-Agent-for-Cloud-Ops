@@ -134,6 +134,11 @@ services:
     restart: unless-stopped
     mem_limit: 768m
     command: ["aegis", "worker"]
+    healthcheck:
+      test: ["CMD", "aegis", "healthcheck", "--heartbeat", "60"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
     environment:
       <<: *aegis-env
       AEGIS_SERVICE_NAME: aegis-worker
@@ -151,6 +156,11 @@ services:
     restart: unless-stopped
     mem_limit: 256m
     command: ["aegis", "warden", "--host", "0.0.0.0", "--port", "8100"]
+    healthcheck:
+      test: ["CMD", "aegis", "healthcheck", "--url", "http://127.0.0.1:8100/healthz"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
     environment:
       <<: *aegis-env
       AEGIS_SERVICE_NAME: aegis-warden
@@ -289,6 +299,11 @@ services:
     restart: unless-stopped
     mem_limit: 512m
     command: ["aegis", "sentinel"]
+    healthcheck:
+      test: ["CMD", "aegis", "healthcheck", "--heartbeat", "180"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     environment:
       <<: *aegis-env
       AEGIS_SERVICE_NAME: aegis-sentinel

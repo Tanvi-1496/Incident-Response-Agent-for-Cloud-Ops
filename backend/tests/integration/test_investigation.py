@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -31,15 +30,6 @@ from aegis.telemetry.evidence import replay_evidence
 from tests.integration.helpers import client, login, make_user
 
 pytestmark = pytest.mark.integration
-
-
-@pytest.fixture
-def fixtures_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    monkeypatch.setenv("AEGIS_TELEMETRY_BACKEND", "fixture")
-    monkeypatch.setenv("AEGIS_TELEMETRY_FIXTURE_DIR", str(tmp_path))
-    get_settings.cache_clear()
-    yield tmp_path
-    get_settings.cache_clear()
 
 
 async def _alert(alertname: str, service: str, severity: str, starts: datetime) -> None:

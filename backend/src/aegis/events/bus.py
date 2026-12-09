@@ -28,7 +28,15 @@ _client: aioredis.Redis | None = None
 def get_redis() -> aioredis.Redis:
     global _client
     if _client is None:
-        _client = aioredis.from_url(get_settings().redis_url, decode_responses=True)
+        # redis-py 8 defaults socket_timeout to 5 s, which races the worker's 5 s blocking XREADGROUP and
+        # crashed the worker whenever the queue was idle (observed live: 28 restarts). Reads must outlast blocks.
+        _client = aioredis.from_url(
+            get_settings().redis_url,
+            decode_responses=True,
+            socket_timeout=30,
+            socket_connect_timeout=5,
+            health_check_interval=30,
+        )
     return _client
 
 

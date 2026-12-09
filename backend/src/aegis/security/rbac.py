@@ -22,5 +22,6 @@ def role_at_least(role: str, required: Role) -> bool:
         return False
 
 
-# Which role a risk tier needs to approve an action (policy may raise this, never lower it).
-APPROVAL_ROLE_FOR_TIER = {"medium": Role.RESPONDER, "high": Role.APPROVER}
+# Which role a risk tier needs to approve an action. Matches the Warden policy (remediation.rego) for MEDIUM and
+# HIGH; AEGIS additionally asks a responder to approve LOW actions, which the policy alone would let run.
+APPROVAL_ROLE_FOR_TIER = {"LOW": Role.RESPONDER, "MEDIUM": Role.APPROVER, "HIGH": Role.ADMIN}

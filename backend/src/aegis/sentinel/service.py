@@ -20,6 +20,7 @@ import numpy as np
 
 from aegis.core.clock import utcnow
 from aegis.core.config import get_settings
+from aegis.core.heartbeat import beat
 from aegis.core.logging import configure_logging, get_logger
 from aegis.db.session import session_scope
 from aegis.events.bus import enqueue_job, get_redis, publish
@@ -272,6 +273,7 @@ async def run_sentinel() -> None:
     s = get_settings()
     log.info("sentinel.started", interval_s=s.sentinel_interval_s, watches=[w.template for w in WATCHES])
     while True:
+        beat()
         t0 = asyncio.get_running_loop().time()
         try:
             out = await asyncio.wait_for(run_cycle(), timeout=max(10, s.sentinel_interval_s * 3))

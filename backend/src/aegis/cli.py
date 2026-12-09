@@ -112,6 +112,21 @@ def _openapi(args: argparse.Namespace) -> None:
     print(f"wrote {args.out}")
 
 
+def _healthcheck(args: argparse.Namespace) -> None:
+    """Container liveness: an HTTP probe, or the age of the heartbeat file for loop processes."""
+    if args.heartbeat:
+        from aegis.core.heartbeat import age_s
+
+        age = age_s()
+        sys.exit(0 if age is not None and age < args.heartbeat else 1)
+    import urllib.request
+
+    try:
+        urllib.request.urlopen(args.url, timeout=2)  # noqa: S310 - fixed local URL
+    except OSError:
+        sys.exit(1)
+
+
 def _worker(_: argparse.Namespace) -> None:
     from aegis.orchestration.worker import run_worker
 
@@ -221,6 +236,10 @@ def main(argv: list[str] | None = None) -> None:
     w.set_defaults(func=_warden)
 
     sub.add_parser("sentinel", help="run the anomaly detector").set_defaults(func=_sentinel)
+    hc = sub.add_parser("healthcheck", help="container liveness probe")
+    hc.add_argument("--heartbeat", type=float, help="healthy if the heartbeat file is younger than this (s)")
+    hc.add_argument("--url", default="http://127.0.0.1:8000/healthz")
+    hc.set_defaults(func=_healthcheck)
     sub.add_parser("migrate", help="apply database migrations").set_defaults(func=_migrate)
     sub.add_parser("bootstrap", help="create demo users").set_defaults(func=_bootstrap)
 

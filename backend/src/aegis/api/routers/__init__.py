@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from aegis.api.routers import alerts, audit, auth, health, incidents, stream, system, users
+from aegis.api.routers import actions, alerts, audit, auth, health, incidents, stream, system, users
 
 ROUTERS: list[APIRouter] = [
     health.router,
@@ -11,4 +11,5 @@ ROUTERS: list[APIRouter] = [
     stream.router,
     audit.router,
     users.router,
+    actions.router,
 ]

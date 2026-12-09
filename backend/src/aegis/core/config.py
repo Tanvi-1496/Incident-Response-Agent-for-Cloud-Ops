@@ -124,6 +124,8 @@ class Settings(BaseSettings):
         default_factory=lambda: ["gateway", "catalog", "orders", "inventory", "payments"]
     )
     recovery_window_s: int = 120
+    auto_plan_remediation: bool = True  # plan (never execute) as soon as a root cause is identified
+    worker_concurrency: int = 4
 
     # --- knowledge / RAG ---
     qdrant_url: str = "http://localhost:6333"

@@ -33,6 +33,8 @@ class ScenarioSpec:
     error_message: str = "RuntimeError: request failed"
     seed: int = 7
     extra_services: tuple[str, ...] = field(default_factory=tuple)
+    # Set to model a fix: from this many minutes before the window end, every signal is back at its baseline.
+    recovered_min_before_end: float | None = None
 
 
 def _times(spec: ScenarioSpec) -> list[int]:
@@ -50,10 +52,11 @@ def _series(
     flap: bool = False,
 ) -> list[list[float]]:
     onset = -spec.onset_min_before_end * 60
+    healed = -spec.recovered_min_before_end * 60 if spec.recovered_min_before_end is not None else 1e9
     pts = []
     for t in _times(spec):
         v = base
-        if t >= onset:
+        if onset <= t < healed:
             v = after + ramp * (t - onset) / 60
             if flap:
                 v = 0.0 if (t // STEP) % 3 == 0 else 1.0
