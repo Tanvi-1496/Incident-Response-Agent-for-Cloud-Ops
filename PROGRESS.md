@@ -6,8 +6,8 @@ _Last updated: 2026-12-09_
 
 | Phase | Title | Status |
 |---|---|---|
-| 0 | Product discovery and research | ✅ Complete (awaiting review) |
-| 1 | Final architecture and technology selection | ✅ Complete (awaiting review) |
+| 0 | Product discovery and research | ✅ Complete |
+| 1 | Final architecture and technology selection | ✅ Complete |
 | 2 | UI/UX design system and frontend foundation | ⏭️ Next |
 | 3 | Backend architecture and database | ⬜ Not started |
 | 4 | Observability infrastructure + Meridian demo app | ⬜ Not started |
@@ -25,7 +25,7 @@ _Last updated: 2026-12-09_
 
 ## Current phase
 
-**Phase 0–1 review.** Decisions awaiting the owner's confirmation are listed under *Open questions*.
+**Waiting for the owner's system specifications before starting Phase 2.**
 
 ## Files created
 
@@ -48,11 +48,16 @@ None yet — no code exists.
 
 None.
 
+## Decisions confirmed by the owner (2026-12-09)
+
+1. **LLM provider:** Gemini by default. The architecture stays provider-agnostic (Gemini, Claude, OpenAI, local models via Ollama) behind the LLM router described in the blueprint, section 6.
+2. **Licence:** MIT (approved).
+3. **Commit identity:** commits from now on are authored as `Tanvi-1496` with the GitHub noreply address. The four Phase 0–1 commits keep their original author; history is not rewritten.
+4. **Environment:** the development environment must be modular and laptop-friendly (Docker Compose profiles, nothing heavy required by default).
+
 ## Open questions for the owner
 
-1. Default LLM provider for development (blueprint proposes Gemini free tier, with Claude/OpenAI/Ollama swappable).
-2. Licence — MIT added as the usual choice for portfolio projects; change if you prefer another.
-3. Machine RAM (16 GB or 32 GB) — decides how much of the stack runs at once.
+1. **Exact RAM, CPU and disk** — needed before Phase 4 (observability infrastructure). Phase 2 itself needs only Node.js and pnpm.
 
 ## Next tasks
 
