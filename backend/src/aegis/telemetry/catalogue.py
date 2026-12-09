@@ -55,6 +55,14 @@ class QueryTemplate:
 _T = [
     # --- metrics (Prometheus recording rules; see observability/prometheus/rules) ---
     QueryTemplate(
+        "service_inventory",
+        "metric",
+        "prometheus",
+        "Services currently reporting request metrics (used by Sentinel to know what to watch)",
+        "group by (namespace, service) (service:http_requests:rate1m)",
+        (),
+    ),
+    QueryTemplate(
         "error_ratio",
         "metric",
         "prometheus",

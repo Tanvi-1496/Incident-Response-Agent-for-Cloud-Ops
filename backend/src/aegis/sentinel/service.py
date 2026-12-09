@@ -1,0 +1,288 @@
+"""Sentinel: watches every Meridian service's key signals and raises alerts that Prometheus rules would miss.
+
+Static thresholds catch "error rate above 5%". Sentinel catches "error rate is ten times its normal level but
+still under 5%", a pool creeping towards exhaustion, or memory that keeps growing. It never uses an LLM.
+
+Each cycle: discover services → fetch the last ``sentinel_lookback_minutes`` of each signal through the
+allowlisted query catalogue → run the detectors → open or resolve alerts through the same ingestion path as
+Alertmanager (fingerprinting, dedup, grouping, investigation job).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import numpy as np
+
+from aegis.core.clock import utcnow
+from aegis.core.config import get_settings
+from aegis.core.logging import configure_logging, get_logger
+from aegis.db.session import session_scope
+from aegis.events.bus import enqueue_job, get_redis, publish
+from aegis.incidents.schemas import AlertEvent
+from aegis.incidents.service import ingest_alert
+from aegis.sentinel.detectors import Drift, Ensemble, alarms, ensemble_for
+from aegis.telemetry.backends import TelemetryBackend, TelemetryUnavailable, get_backend
+from aegis.telemetry.catalogue import get_template
+from aegis.telemetry.summarise import ABS_FLOOR
+
+log = get_logger(__name__)
+STATE_KEY = "aegis:sentinel:state"
+
+
+@dataclass(frozen=True)
+class Watch:
+    template: str
+    alertname: str
+    severity: str
+    drift: bool = False  # also run the drift detector (slow leaks)
+    floor: float | None = None  # practical-significance floor overriding the unit default
+
+
+WATCHES = (
+    Watch("error_ratio", "AnomalousErrorRate", "sev2"),
+    Watch("latency_p95", "AnomalousLatency", "sev3"),
+    # Pools are small (Meridian: 5 connections), so utilisation moves in 20% steps; one connection more or
+    # less is not an incident. Measured live: a 0.6 -> 0.8 step raised a false alarm with the 1% default.
+    Watch("db_pool_utilisation", "AnomalousPoolUtilisation", "sev3", drift=True, floor=0.25),
+    Watch("memory_rss", "AnomalousMemoryGrowth", "sev3", drift=True),
+    Watch("cpu_usage", "AnomalousCPU", "sev3"),
+)
+
+
+@dataclass
+class Assessment:
+    anomalous: bool
+    detector: str | None
+    since: float | None  # timestamp of the first alarmed point of the current run
+    value: float
+    expected: float | None
+    score: float
+
+
+def assess(
+    points: list[list[float]],
+    unit: str,
+    worse_when: str,
+    *,
+    threshold: float,
+    persistence: int,
+    drift: bool = False,
+    period: int | None = None,
+    floor: float | None = None,
+) -> Assessment:
+    """Is the newest point part of a sustained, practically significant anomaly? Pure function."""
+    ts = np.array([p[0] for p in points], dtype=float)
+    x = np.array([p[1] for p in points], dtype=float)
+    if len(x) < 60 or not np.isfinite(x[-1]):
+        return Assessment(False, None, None, float(x[-1]) if len(x) else float("nan"), None, 0.0)
+    floor = ABS_FLOOR.get(unit, 0.0) if floor is None else floor
+    direction = worse_when if worse_when in ("higher", "lower") else "either"
+    candidates: list[tuple[str, Ensemble | Drift]] = [("ensemble", ensemble_for(period))]
+    if drift:
+        candidates.append(("drift", Drift()))
+    for name, det in candidates:
+        score, expected = det.score(x)
+        flags = alarms(x, score, expected, threshold, persistence, direction, floor)  # type: ignore[arg-type]
+        if flags[-1]:
+            start = len(flags) - 1
+            while start > 0 and flags[start - 1]:
+                start -= 1
+            # The alarm needs `persistence` points to confirm; the anomaly began at the first of them.
+            start = max(0, start - (persistence - 1))
+            exp = float(expected[-1]) if np.isfinite(expected[-1]) else None
+            return Assessment(True, name, float(ts[start]), float(x[-1]), exp, float(score[-1]))
+    return Assessment(False, None, None, float(x[-1]), None, 0.0)
+
+
+def still_anomalous(
+    points: list[list[float]],
+    since: float,
+    unit: str,
+    worse_when: str,
+    *,
+    threshold: float,
+    persistence: int,
+    floor: float | None = None,
+) -> bool:
+    """Is an open anomaly still going? Judged against the baseline frozen *before* it began.
+
+    The detectors' adaptive baselines absorb a sustained fault within minutes, so re-running them would
+    "resolve" an incident that is still happening. Instead: are the newest ``persistence`` points still
+    outside the pre-onset band (threshold robust sigma, and the unit's practical floor)?
+    """
+    before = np.array([v for t, v in points if t < since and np.isfinite(v)][-120:], dtype=float)
+    recent = np.array([v for t, v in points if t >= since and np.isfinite(v)][-persistence:], dtype=float)
+    if len(before) < 20 or len(recent) < persistence:
+        return True  # not enough data to call it over; keep it open
+    med = float(np.median(before))
+    scale = max(float(np.median(np.abs(before - med))) * 1.4826, abs(med) * 0.01, 1e-9)
+    floor = ABS_FLOOR.get(unit, 0.0) if floor is None else floor
+    dev = recent - med
+    if worse_when == "higher":
+        out = (dev > threshold * scale) & (dev >= floor)
+    elif worse_when == "lower":
+        out = (-dev > threshold * scale) & (-dev >= floor)
+    else:
+        out = (np.abs(dev) > threshold * scale) & (np.abs(dev) >= floor)
+    return bool(out.all())
+
+
+def _fmt(v: float | None, unit: str) -> str:
+    if v is None:
+        return "?"
+    if unit == "ratio":
+        return f"{v:.1%}"
+    if unit == "bytes":
+        return f"{v / 1e6:.0f} MB"
+    if unit == "s":
+        return f"{v * 1000:.0f} ms"
+    return f"{v:.3g} {unit}".strip()
+
+
+async def _services(backend: TelemetryBackend, now: datetime) -> list[tuple[str, str | None]]:
+    t = get_template("service_inventory")
+    res = await backend.fetch(t, t.render({}), {}, now - timedelta(minutes=5), now, 60)
+    out = {(s["labels"].get("service", ""), s["labels"].get("namespace")) for s in res.get("series", [])}
+    return sorted((svc, ns) for svc, ns in out if svc)
+
+
+async def _raise(alert: AlertEvent) -> str | None:
+    async with session_scope() as db:
+        inc, created = await ingest_alert(db, alert)
+        key = inc.key if inc else None
+    if created and key:
+        await enqueue_job("investigate", {"incident": key})
+    return key
+
+
+async def run_cycle(backend: TelemetryBackend | None = None, now: datetime | None = None) -> dict[str, Any]:
+    """One pass over every service and signal. Returns what it saw (for logs and tests)."""
+    s = get_settings()
+    backend = backend or get_backend()
+    now = now or utcnow()
+    r = get_redis()
+    start = now - timedelta(minutes=s.sentinel_lookback_minutes)
+    summary: dict[str, Any] = {"services": 0, "anomalies": [], "resolved": [], "errors": []}
+    try:
+        services = await _services(backend, now)
+    except TelemetryUnavailable as e:
+        summary["errors"].append(f"service discovery: {e}")
+        return summary
+    summary["services"] = len(services)
+    for svc, ns in services:
+        for w in WATCHES:
+            t = get_template(w.template)
+            field = f"{svc}:{w.template}"
+            try:
+                res = await backend.fetch(
+                    t, t.render({"service": svc}), {"service": svc}, start, now, s.sentinel_step_s
+                )
+            except TelemetryUnavailable as e:
+                summary["errors"].append(f"{field}: {e}")
+                continue
+            series = res.get("series", [])
+            if not series:
+                continue
+            a = assess(
+                series[0]["points"],
+                t.unit,
+                t.worse_when,
+                threshold=s.sentinel_threshold,
+                persistence=s.sentinel_persistence,
+                drift=w.drift,
+                floor=w.floor,
+            )
+            prev_raw = await r.hget(STATE_KEY, field)
+            prev: dict[str, Any] | None = json.loads(prev_raw) if prev_raw else None
+            if prev is not None and not a.anomalous:
+                # Detectors have adapted to the fault; ask the frozen pre-onset baseline instead.
+                a.anomalous = still_anomalous(
+                    series[0]["points"],
+                    datetime.fromisoformat(prev["since"]).timestamp(),
+                    t.unit,
+                    t.worse_when,
+                    threshold=s.sentinel_threshold,
+                    persistence=s.sentinel_persistence,
+                    floor=w.floor,
+                )
+            labels = {"signal": w.template, "detector": a.detector or "", "source": "sentinel"}
+            if a.anomalous:
+                since = datetime.fromtimestamp(a.since or now.timestamp(), UTC)
+                if prev is None:
+                    alert = AlertEvent(
+                        source="sentinel",
+                        alertname=w.alertname,
+                        severity=w.severity,  # type: ignore[arg-type]
+                        service=svc,
+                        namespace=ns,
+                        labels=labels,
+                        annotations={
+                            "summary": (
+                                f"{svc} {w.template} {_fmt(a.value, t.unit)} vs expected "
+                                f"{_fmt(a.expected, t.unit)} ({a.score:+.1f} robust sigma, {a.detector})"
+                            ),
+                            "description": "Raised by AEGIS Sentinel (statistical detectors, no LLM).",
+                        },
+                        starts_at=since,
+                    )
+                    key = await _raise(alert)
+                    await r.hset(
+                        STATE_KEY,
+                        field,
+                        json.dumps(
+                            {"since": since.isoformat(), "incident": key, "last_seen": now.isoformat()}
+                        ),
+                    )
+                    summary["anomalies"].append({"field": field, "incident": key, **a.__dict__})
+                    await publish(
+                        "sentinel.anomaly",
+                        {"service": svc, "signal": w.template, "incident": key, "detector": a.detector},
+                    )
+                else:
+                    prev["last_seen"] = now.isoformat()
+                    await r.hset(STATE_KEY, field, json.dumps(prev))
+            elif prev is not None:
+                last_seen = datetime.fromisoformat(prev["last_seen"])
+                if (now - last_seen).total_seconds() >= s.sentinel_resolve_after_s:
+                    await _raise(
+                        AlertEvent(
+                            source="sentinel",
+                            alertname=w.alertname,
+                            status="resolved",
+                            severity=w.severity,  # type: ignore[arg-type]
+                            service=svc,
+                            namespace=ns,
+                            labels=labels | {"detector": ""},
+                            starts_at=datetime.fromisoformat(prev["since"]),
+                            ends_at=last_seen,
+                        )
+                    )
+                    await r.hdel(STATE_KEY, field)
+                    summary["resolved"].append(field)
+    return summary
+
+
+async def run_sentinel() -> None:
+    configure_logging()
+    s = get_settings()
+    log.info("sentinel.started", interval_s=s.sentinel_interval_s, watches=[w.template for w in WATCHES])
+    while True:
+        t0 = asyncio.get_running_loop().time()
+        try:
+            out = await asyncio.wait_for(run_cycle(), timeout=max(10, s.sentinel_interval_s * 3))
+            log.info(
+                "sentinel.cycle",
+                services=out["services"],
+                anomalies=len(out["anomalies"]),
+                resolved=len(out["resolved"]),
+                errors=out["errors"][:3],
+            )
+        except Exception as e:  # one bad cycle must not stop the watcher
+            log.error("sentinel.cycle_failed", error=f"{type(e).__name__}: {e}"[:500])
+        elapsed = asyncio.get_running_loop().time() - t0
+        await asyncio.sleep(max(1.0, s.sentinel_interval_s - elapsed))

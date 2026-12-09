@@ -123,6 +123,14 @@ class Settings(BaseSettings):
     # recall gain, so agents use plain hybrid retrieval unless this says otherwise.
     knowledge_mode: Literal["dense", "bm25", "hybrid", "hybrid_rerank"] = "hybrid"
 
+    # --- Sentinel (anomaly detection) ---
+    sentinel_interval_s: int = 30
+    sentinel_lookback_minutes: int = 90
+    sentinel_step_s: int = 15
+    sentinel_threshold: float = 4.0
+    sentinel_persistence: int = 3
+    sentinel_resolve_after_s: int = 300
+
     # --- OpenTelemetry (AEGIS observing itself) ---
     otel_endpoint: str | None = None
 

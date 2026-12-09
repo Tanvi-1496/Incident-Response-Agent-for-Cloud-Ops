@@ -38,6 +38,12 @@ ALERT_FAULT_PRIORS: dict[str, list[FaultClass]] = {
     "SLOFastBurn": ["error_burst", "latency_regression"],
     "KubePodCrashLooping": ["crash_loop"],
     "KubeContainerOOMKilled": ["memory_leak"],
+    # Raised by Sentinel (aegis.sentinel), not by Prometheus rules.
+    "AnomalousErrorRate": ["error_burst", "deployment_regression", "dependency_failure"],
+    "AnomalousLatency": ["latency_regression", "db_pool_exhaustion", "cpu_saturation"],
+    "AnomalousPoolUtilisation": ["db_pool_exhaustion"],
+    "AnomalousMemoryGrowth": ["memory_leak"],
+    "AnomalousCPU": ["cpu_saturation"],
 }
 
 
