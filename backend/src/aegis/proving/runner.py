@@ -191,7 +191,7 @@ def to_markdown(report: dict[str, Any]) -> str:
     ]
 
     def pct(x: float | None) -> str:
-        return "n/a" if x is None else f"{x * 100:.0f}%"
+        return "n/a" if x is None else f"{int(x * 100 + 0.5)}%"  # half up, as the UI rounds
 
     for v in VARIANTS:
         a = s[v]

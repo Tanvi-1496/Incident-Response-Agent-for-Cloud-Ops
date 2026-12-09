@@ -1,6 +1,6 @@
 import {
   Activity, BookOpen, Boxes, ChartNoAxesCombined, FileSearch, GitBranch, History, LayoutDashboard,
-  ScrollText, Settings, ShieldCheck, Siren, Waypoints,
+  FlaskConical, ScrollText, Settings, ShieldCheck, Siren, Waypoints,
 } from "lucide-react";
 import type { ComponentType } from "react";
 
@@ -42,6 +42,7 @@ export const NAV: NavGroup[] = [
       { to: "/history", label: "History", icon: History, key: "h" },
       { to: "/knowledge", label: "Knowledge", icon: BookOpen, key: "k" },
       { to: "/analytics", label: "Analytics", icon: ChartNoAxesCombined, key: "y" },
+      { to: "/proving", label: "Proving Ground", icon: FlaskConical, key: "p" },
     ],
   },
   {

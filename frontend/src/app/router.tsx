@@ -6,6 +6,7 @@ import { DesignGallery } from "@/pages/DesignGallery";
 import { MetricsPage } from "@/pages/telemetry/MetricsPage";
 import { LogsPage } from "@/pages/telemetry/LogsPage";
 import { KnowledgePage } from "@/pages/KnowledgePage";
+import { ProvingGroundPage } from "@/pages/ProvingGroundPage";
 import { AnalyticsPage } from "@/pages/AnalyticsPage";
 import { NotFound } from "@/pages/NotFound";
 import { IncidentsPage } from "@/pages/incidents/IncidentsPage";
@@ -41,6 +42,7 @@ export const router = createBrowserRouter([
       { path: "history", element: <HistoryPage /> },
       { path: "knowledge", element: <KnowledgePage /> },
       { path: "analytics", element: <AnalyticsPage /> },
+      { path: "proving", element: <ProvingGroundPage /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "design", element: <DesignGallery /> },
       { path: "*", element: <NotFound /> },

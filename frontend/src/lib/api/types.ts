@@ -496,3 +496,48 @@ export interface ChangeRow {
   details: Record<string, unknown>;
   source: string;
 }
+
+// ---------------------------------------------------------------- Proving Ground
+export interface ProvingVariantSummary {
+  scenarios: number;
+  completed: number;
+  errors: number;
+  root_cause_accuracy: number | null;
+  leading_accuracy: number | null;
+  conclusion_rate: number | null;
+  false_conclusions: number;
+  service_accuracy: number | null;
+  fault_accuracy: number | null;
+  action_accuracy: number | null;
+  brier: number | null;
+  misattributions: number;
+  median_duration_s: number | null;
+}
+export interface ProvingBatch {
+  batch: string;
+  finished_at: string | null;
+  scenarios: number;
+  providers: string[];
+  summary: Record<string, ProvingVariantSummary>;
+}
+export interface ProvingRunRow {
+  scenario: string;
+  variant: string;
+  status: string;
+  ground_truth: { service: string; fault_class: string; actions?: string[] };
+  scores: {
+    service?: string | null;
+    fault_class?: string | null;
+    leading_correct?: boolean;
+    concluded?: boolean;
+    root_cause_correct?: boolean;
+    false_conclusion?: boolean;
+    confidence?: number | null;
+    actions?: string[];
+    action_correct?: boolean | null;
+    outcome?: string;
+    duration_s?: number | null;
+    error?: string | null;
+  };
+  provider: string | null;
+}

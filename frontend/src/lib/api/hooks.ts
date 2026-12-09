@@ -12,6 +12,8 @@ import type {
   KnowledgeSearch,
   MemoryRow,
   ChangeRow,
+  ProvingBatch,
+  ProvingRunRow,
 } from "./types";
 
 export const qk = {
@@ -247,5 +249,17 @@ export function useChanges(hours: number, service?: string) {
     queryKey: ["changes", hours, service ?? ""],
     queryFn: () => api<ChangeRow[]>("/changes", { query: { hours, ...(service ? { service } : {}) } }),
     refetchInterval: 60_000,
+  });
+}
+
+export function useProvingBatches() {
+  return useQuery({ queryKey: ["proving", "batches"], queryFn: () => api<ProvingBatch[]>("/proving/batches") });
+}
+
+export function useProvingRuns(batch: string | undefined) {
+  return useQuery({
+    queryKey: ["proving", "runs", batch],
+    queryFn: () => api<ProvingRunRow[]>(`/proving/batches/${encodeURIComponent(batch ?? "")}`),
+    enabled: !!batch,
   });
 }

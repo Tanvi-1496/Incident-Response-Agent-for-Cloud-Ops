@@ -9,7 +9,7 @@ False = concluded with a wrong root cause (the costly error). Brier scores the l
 
 | Variant | Root cause | Leading | Concluded | False | Action | Brier | Misattributed | Median time | Errors |
 |---|---|---|---|---|---|---|---|---|---|
-| multi_agent | 62% | 100% | 62% | 0 | 88% | 0.1002 | 0 | 0.4 s | 0 |
+| multi_agent | 63% | 100% | 62% | 0 | 88% | 0.1002 | 0 | 0.4 s | 0 |
 | alert_baseline | 50% | 50% | 100% | 4 | n/a | n/a | 0 | 0.0 s | 0 |
 
 ## Per scenario (multi_agent)
