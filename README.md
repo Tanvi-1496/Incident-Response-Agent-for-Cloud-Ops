@@ -115,7 +115,7 @@ FastAPI (REST + SSE) ◄──► React UI          Postgres · Redis · Qdrant 
 ## Development
 
 ```bash
-cd backend && uv sync && uv run pytest          # integration tests need AEGIS_TEST_DATABASE_URL / _REDIS_URL
+cd backend && uv sync --extra ml && uv run pytest          # integration tests need AEGIS_TEST_DATABASE_URL / _REDIS_URL
 uv run ruff check src tests && uv run mypy src
 cd ../frontend && pnpm install && pnpm typecheck && pnpm lint && pnpm test
 node scripts/e2e/live-demo.mjs                  # live end-to-end demo against the running Compose stack

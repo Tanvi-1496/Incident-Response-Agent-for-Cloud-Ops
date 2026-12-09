@@ -168,6 +168,7 @@ E2E result after the fixes: the 20:06 rerun did not complete (see the next miles
 | RCA required two evidence *kinds*, so metric-only faults (CPU saturation, crash loops) could never be concluded; 5 of 8 scenarios escalated | Proving Ground | Two distinct signals count as independent when one directly measures the mechanism; crash loops accept start-up error logs. Same scenarios: concluded-and-correct 38 % → 63 %, leading hypothesis 100 %, 0 false conclusions (alert baseline: 4) |
 | `scripts/aegis.ps1`/`aegis.sh` documented `scenario list/run`, a command the CLI never had | review | Replaced by `demo inject|reset` (run in Warden) |
 | `KubernetesExecutor` had no tests | review | `test_kubernetes_executor.py` (fake AppsV1 API) |
+| Plain `uv sync` (CI backend job, README) omits the `ml` extra; the Sentinel tests then fail to import pandas | testing the final ZIP from a fresh extraction | CI and docs use `uv sync --frozen --extra ml`; fresh extraction: 189 unit tests pass |
 
 * **Change Intelligence demonstrated live**: `CATALOG_VERSION=1.8.2 docker compose … up -d catalog` at 20:19:11 →
   the Sentinel recorded `deployment catalog 1.8.2 (was 1.8.1)`, source `prometheus:build_info`, at 20:20:06.
@@ -214,7 +215,7 @@ decisions. Approve or reject them in the Approvals page; then `aegis demo reset`
 
 ## How to resume development (handover)
 
-* **Run tests:** `cd backend; uv run pytest` (integration tests need `AEGIS_TEST_DATABASE_URL` and
+* **Run tests:** `cd backend; uv sync --extra ml; uv run pytest` (integration tests need `AEGIS_TEST_DATABASE_URL` and
   `AEGIS_TEST_REDIS_URL`, e.g. compose postgres with a database `aegis_test` and Redis db 15).
 * **Lint/type:** `uv run ruff check src tests; uv run ruff format src tests; uv run mypy src`.
 * **Stack:** `scripts/aegis.ps1` (Windows) / `scripts/aegis.sh`; Compose profiles `obs`, `demo`, `ml`.

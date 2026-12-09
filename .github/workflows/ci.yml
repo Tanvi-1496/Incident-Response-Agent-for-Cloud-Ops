@@ -51,7 +51,7 @@ jobs:
         with:
           version: "0.11.32"
           enable-cache: true
-      - run: uv sync --frozen
+      - run: uv sync --frozen --extra ml   # the Sentinel tests need pandas/statsmodels (ml extra)
       - run: uv run ruff check src tests
       - run: uv run ruff format --check src tests
       - run: uv run mypy src
