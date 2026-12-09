@@ -111,6 +111,18 @@ class Settings(BaseSettings):
     warden_url: str = "http://localhost:8100"
     warden_token: SecretStr = SecretStr(_DEV_WARDEN_TOKEN)
     approval_ttl_minutes: int = 15
+    # compose: local simulation through Meridian's admin API (labelled as such everywhere);
+    # kubernetes: a namespace-scoped ServiceAccount; dryrun: nothing ever changes (tests, CI).
+    warden_executor: Literal["compose", "kubernetes", "dryrun"] = "dryrun"
+    warden_opa_url: str | None = None
+    warden_meridian_token: SecretStr = SecretStr("")
+    warden_meridian_port: int = 8080
+    warden_action_timeout_s: int = 60
+    remediation_namespaces: list[str] = Field(default_factory=lambda: ["meridian"])
+    # Workloads AEGIS may act on. psp-sim stands in for an external payment provider and is deliberately absent.
+    remediation_services: list[str] = Field(
+        default_factory=lambda: ["gateway", "catalog", "orders", "inventory", "payments"]
+    )
     recovery_window_s: int = 120
 
     # --- knowledge / RAG ---
