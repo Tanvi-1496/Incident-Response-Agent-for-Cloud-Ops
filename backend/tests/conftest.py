@@ -19,6 +19,10 @@ os.environ.setdefault("AEGIS_LOG_JSON", "false")
 os.environ.setdefault("AEGIS_LOG_LEVEL", "WARNING")
 os.environ["AEGIS_LLM_PROVIDER"] = "heuristic"
 os.environ["AEGIS_EMBEDDING_BACKEND"] = "hashing"
+# The demo corpus is part of the repository; tests index it into the in-process vector store.
+os.environ["AEGIS_KNOWLEDGE_DIR"] = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "knowledge"
+)
 if TEST_DB:
     os.environ["AEGIS_DATABASE_URL"] = TEST_DB
 os.environ["AEGIS_REDIS_URL"] = TEST_REDIS
@@ -64,3 +68,13 @@ async def db(_migrated: None) -> AsyncIterator[None]:
     yield
     await close_redis()
     await dispose_engine()
+
+
+@pytest.fixture(autouse=True)
+def _knowledge_in_memory() -> None:
+    """Never reach a real Qdrant from tests; every test starts with an empty in-process store."""
+    from aegis.knowledge.retriever import reset_index
+    from aegis.knowledge.store import InMemoryStore, set_store
+
+    set_store(InMemoryStore())
+    reset_index()

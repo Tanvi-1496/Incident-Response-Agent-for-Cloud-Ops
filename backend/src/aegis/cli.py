@@ -130,6 +130,38 @@ def _sentinel(_: argparse.Namespace) -> None:
     asyncio.run(run_sentinel())
 
 
+def _knowledge_ingest(args: argparse.Namespace) -> None:
+    import asyncio
+    import json
+
+    from aegis.knowledge.ingest import ingest
+
+    print(json.dumps(asyncio.run(ingest(args.dir)), indent=2))
+
+
+def _eval_retrieval(args: argparse.Namespace) -> None:
+    import asyncio
+    import json
+    from pathlib import Path
+
+    from aegis.core.config import get_settings
+    from aegis.knowledge.evaluate import evaluate, load_queries, to_markdown
+    from aegis.knowledge.retriever import KnowledgeIndex
+    from aegis.knowledge.store import InMemoryStore
+
+    async def run() -> dict[str, object]:
+        root = args.dir or get_settings().knowledge_dir
+        store = InMemoryStore() if args.in_memory else None
+        index = await KnowledgeIndex.open(root, store=store)
+        queries = load_queries(args.queries or Path(root) / "eval" / "retrieval-queries.yaml")
+        return await evaluate(index, queries, k=args.k)
+
+    r = asyncio.run(run())
+    if args.json:
+        Path(args.json).write_text(json.dumps(r, indent=2), encoding="utf-8")
+    print(to_markdown(r))
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="aegis", description="AEGIS command line")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -160,6 +192,22 @@ def main(argv: list[str] | None = None) -> None:
     o = sub.add_parser("openapi", help="export the OpenAPI document")
     o.add_argument("--out", default="openapi.json")
     o.set_defaults(func=_openapi)
+
+    kn = sub.add_parser("knowledge", help="knowledge corpus").add_subparsers(
+        dest="knowledge_cmd", required=True
+    )
+    ki = kn.add_parser("ingest", help="index the knowledge corpus and register its documents")
+    ki.add_argument("--dir", help="corpus directory (default: AEGIS_KNOWLEDGE_DIR)")
+    ki.set_defaults(func=_knowledge_ingest)
+
+    ev = sub.add_parser("eval", help="evaluation harnesses").add_subparsers(dest="eval_cmd", required=True)
+    er = ev.add_parser("retrieval", help="Recall@k, MRR and nDCG@k per retrieval mode")
+    er.add_argument("--dir", help="corpus directory (default: AEGIS_KNOWLEDGE_DIR)")
+    er.add_argument("--queries", help="labelled queries YAML (default: <dir>/eval/retrieval-queries.yaml)")
+    er.add_argument("-k", type=int, default=5)
+    er.add_argument("--in-memory", action="store_true", help="use the in-process vector store, not Qdrant")
+    er.add_argument("--json", help="also write the full result as JSON to this path")
+    er.set_defaults(func=_eval_retrieval)
 
     args = p.parse_args(argv)
     args.func(args)

@@ -119,6 +119,9 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
     embedding_backend: Literal["fastembed", "hashing"] = "fastembed"
+    # Measured on the demo corpus (docs/evaluation/retrieval.md): reranking added ~0.4 s per query for no
+    # recall gain, so agents use plain hybrid retrieval unless this says otherwise.
+    knowledge_mode: Literal["dense", "bm25", "hybrid", "hybrid_rerank"] = "hybrid"
 
     # --- OpenTelemetry (AEGIS observing itself) ---
     otel_endpoint: str | None = None
