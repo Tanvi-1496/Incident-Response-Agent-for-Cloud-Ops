@@ -297,11 +297,15 @@ services:
       migrate: { condition: service_completed_successfully }
 
   mlflow:
-    image: aegis/backend:dev
+    # The official image: the AEGIS image carries only mlflow-skinny (a client), which cannot serve.
+    image: ghcr.io/mlflow/mlflow:v3.18.1
     profiles: [ml]
     restart: unless-stopped
-    mem_limit: 384m
-    command: ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000", "--backend-store-uri", "sqlite:////data/mlflow/mlflow.db", "--default-artifact-root", "/data/mlflow/artifacts"]
+    mem_limit: 512m  # measured ~1.8 GB with job execution on; AEGIS only needs experiment tracking
+    environment:
+      # MLflow 3 starts Huey workers for GenAI jobs by default; AEGIS logs metrics only.
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+    command: ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000", "--workers", "1", "--backend-store-uri", "sqlite:////data/mlflow/mlflow.db", "--artifacts-destination", "/data/mlflow/artifacts", "--allowed-hosts", "mlflow:5000,localhost:5000,127.0.0.1:5000"]
     volumes: [mlflowdata:/data/mlflow]
     ports: ["127.0.0.1:5000:5000"]
 
