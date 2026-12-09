@@ -1,7 +1,9 @@
 """Job worker: consumes ``aegis:jobs`` (Redis Streams consumer group) and runs investigations.
 
-* At-least-once delivery: a job is acknowledged after it is handled; jobs left pending by a crashed worker are
-  reclaimed after ``CLAIM_IDLE_MS``.
+* At-least-once delivery: a job is acknowledged after it is handled. A live worker touches the jobs it is
+  running every ``TOUCH_S`` (XCLAIM resets their idle time), so any job idle for ``CLAIM_IDLE_MS`` belongs to a
+  worker that died or was replaced; every worker reclaims such jobs every ``RECLAIM_S``, not only at start-up
+  (observed live: a job delivered two minutes before a worker restart stayed pending for good).
 * One investigation per incident at a time (Redis lock with TTL).
 * Every run is bounded by ``investigation_timeout_s``; a timeout or crash moves the incident to ``failed`` with
   the reason on its timeline, never silently.
@@ -35,7 +37,9 @@ from aegis.incidents.lifecycle import Status, can_transition
 from aegis.orchestration.graph import build_graph
 
 log = get_logger(__name__)
-CLAIM_IDLE_MS = 15 * 60 * 1000
+CLAIM_IDLE_MS = 3 * 60 * 1000
+TOUCH_S = 30.0
+RECLAIM_S = 60.0
 LOCK_PREFIX = "aegis:lock:incident:"
 
 
@@ -185,6 +189,7 @@ async def run_worker() -> None:
     # the next investigation. Each job is acknowledged only after it has been handled.
     slots = asyncio.Semaphore(s.worker_concurrency)
     running: set[asyncio.Task[None]] = set()
+    in_flight: set[str] = set()
 
     async def one(inv: Investigator, msg_id: str, fields: dict[str, str]) -> None:
         try:
@@ -194,13 +199,37 @@ async def run_worker() -> None:
         finally:
             slots.release()
             await r.xack(JOBS_STREAM, JOBS_GROUP, msg_id)
+            in_flight.discard(msg_id)
+
+    async def touch() -> None:
+        # Keep our running jobs' idle time low so no other worker mistakes them for abandoned ones.
+        while not stop.is_set():
+            await asyncio.sleep(TOUCH_S)
+            if in_flight:
+                with contextlib.suppress(RedisError, OSError):
+                    await r.xclaim(JOBS_STREAM, JOBS_GROUP, consumer, 0, list(in_flight), justid=True)
+
+    async def reclaim() -> list[Any]:
+        try:
+            claimed = await r.xautoclaim(JOBS_STREAM, JOBS_GROUP, consumer, CLAIM_IDLE_MS, "0-0", count=50)
+        except (RedisError, OSError) as e:
+            log.warning("worker.reclaim_failed", error=type(e).__name__)
+            return []
+        entries = [e for e in (claimed[1] if claimed else []) if e and e[1] and e[0] not in in_flight]
+        if entries:
+            log.warning("worker.reclaimed", jobs=[e[0] for e in entries])
+        return entries
 
     async def serve(inv: Investigator) -> None:
         log.info("worker.started", consumer=consumer)
-        claimed = await r.xautoclaim(JOBS_STREAM, JOBS_GROUP, consumer, CLAIM_IDLE_MS, "0-0", count=50)
-        backlog: list[Any] = list(claimed[1]) if claimed else []
+        backlog: list[Any] = await reclaim()
+        last_reclaim = loop.time()
+        toucher = asyncio.create_task(touch())
         while not stop.is_set():
             beat()
+            if not backlog and loop.time() - last_reclaim >= RECLAIM_S:
+                backlog = await reclaim()
+                last_reclaim = loop.time()
             if backlog:
                 entries, backlog = backlog, []
             else:
@@ -215,9 +244,11 @@ async def run_worker() -> None:
                 entries = [e for _, msgs in (resp or []) for e in msgs]
             for msg_id, fields in entries:
                 await slots.acquire()
+                in_flight.add(msg_id)
                 t = asyncio.create_task(one(inv, msg_id, fields))
                 running.add(t)
                 t.add_done_callback(running.discard)
+        toucher.cancel()
         if running:
             await asyncio.wait(running, timeout=30)
 
