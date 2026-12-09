@@ -450,3 +450,85 @@ async def tribunal_node(state: InvestigationState) -> dict[str, Any]:
         run.extra = {"provider": provider, "tests": len(planned)}
     extra = [dataclasses.asdict(e) for e in rc.extra]
     return {"evidence": extra, "tribunal": {"confidence": conf, "status": statuses}}
+
+
+async def knowledge_node(state: InvestigationState) -> dict[str, Any]:
+    """Attach runbook guidance and similar confirmed incidents to the leading hypotheses.
+
+    Knowledge informs the remediation plan and the report; it never changes a hypothesis's confidence, because
+    a runbook describing a failure mode is not an observation that it happened here.
+    """
+    from aegis.knowledge.memory import fingerprint_text, recall
+    from aegis.knowledge.retriever import get_index
+    from aegis.telemetry.evidence import record_derived
+
+    s = get_settings()
+    ids = state.get("hypothesis_ids", {})
+    if not ids:
+        return {}
+    ctx = IncidentContext.model_validate(state["context"])
+    async with session_scope() as db:
+        hyps = list(
+            (
+                await db.execute(
+                    select(Hypothesis).where(Hypothesis.id.in_([uuid.UUID(i) for i in ids.values()]))
+                )
+            )
+            .scalars()
+            .all()
+        )
+    ranked = sorted((h for h in hyps if h.status != "refuted"), key=lambda h: -h.confidence)[:2]
+    out: dict[str, Any] = {"by_hypothesis": {}, "similar": []}
+    async with agent_run(ctx.incident_id, "knowledge") as run:
+        try:
+            index = await get_index()
+        except Exception as e:  # corpus missing, embedder or store unavailable
+            note = f"knowledge: retrieval unavailable ({type(e).__name__}: {e})"[:300]
+            run.summary = note
+            return {"degraded": [note]}
+        alerts = [a.alertname for a in ctx.alerts]
+        lines = []
+        new_evidence = []
+        for h in ranked:
+            query = f"{h.title}. {h.statement}"
+            cites = await index.search_docs(query, k=3, mode=s.knowledge_mode)
+            key = await record_derived(
+                uuid.UUID(str(ctx.incident_id)),
+                "knowledge",
+                "retrieval",
+                f"knowledge search ({s.knowledge_mode}) for {h.label}: {query[:200]}",
+                {"hypothesis": h.label, "mode": s.knowledge_mode},
+                {"collection": index.collection, "results": [c.as_dict() for c in cites]},
+                f"{h.label}: " + "; ".join(c.ref() for c in cites)
+                if cites
+                else f"{h.label}: no matching guidance",
+                [],
+                kind="knowledge",
+            )
+            new_evidence.append(key)
+            out["by_hypothesis"][h.label] = {"evidence": key, "citations": [c.as_dict() for c in cites]}
+            if cites:
+                lines.append(f"{h.label} → {cites[0].title} ({cites[0].section})")
+        if ranked:
+            top = ranked[0]
+            text = fingerprint_text(top.component, top.fault_class, alerts, top.title, top.statement)
+            try:
+                similar = await recall(text, k=3, exclude=ctx.key)
+            except Exception as e:
+                similar = []
+                lines.append(f"memory unavailable ({type(e).__name__})")
+            out["similar"] = [r.as_dict() for r in similar]
+            if similar:
+                lines.append(
+                    "similar confirmed: " + ", ".join(f"{r.incident} ({r.similarity:.2f})" for r in similar)
+                )
+        summary = "Knowledge: " + ("; ".join(lines) if lines else "no relevant guidance found")
+        async with session_scope() as db:
+            inc = await db.get(Incident, ctx.incident_id)
+            assert inc is not None
+            await service.record_event(
+                db, inc, "agent.knowledge", ACTOR, summary, {"evidence": new_evidence, **index.describe()}
+            )
+        run.summary = summary
+        run.extra = {"mode": s.knowledge_mode, **index.describe()}
+    return {"knowledge": out}

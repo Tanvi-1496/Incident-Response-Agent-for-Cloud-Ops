@@ -58,6 +58,7 @@ def build_graph() -> StateGraph[InvestigationState, Any, Any, Any]:
     g.add_node("correlate", nodes.correlate_node, timeout=30)
     g.add_node("rca", nodes.rca_node, retry_policy=RETRY, timeout=240)
     g.add_node("tribunal", nodes.tribunal_node, retry_policy=RETRY, timeout=240)
+    g.add_node("knowledge", nodes.knowledge_node, retry_policy=RETRY, timeout=120)
     g.add_node("conclude", nodes.conclude_node, retry_policy=RETRY, timeout=30)
     g.add_edge(START, "load_context")
     g.add_edge("load_context", "triage")
@@ -65,6 +66,7 @@ def build_graph() -> StateGraph[InvestigationState, Any, Any, Any]:
     g.add_edge("specialist", "correlate")
     g.add_edge("correlate", "rca")
     g.add_edge("rca", "tribunal")
-    g.add_edge("tribunal", "conclude")
+    g.add_edge("tribunal", "knowledge")
+    g.add_edge("knowledge", "conclude")
     g.add_edge("conclude", END)
     return g

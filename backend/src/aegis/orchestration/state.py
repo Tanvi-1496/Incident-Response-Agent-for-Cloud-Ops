@@ -24,6 +24,7 @@ class InvestigationState(TypedDict, total=False):
     rca: dict[str, Any]
     hypothesis_ids: dict[str, str]  # label -> hypothesis UUID
     tribunal: dict[str, Any]
+    knowledge: dict[str, Any]  # runbook citations and similar confirmed incidents, per hypothesis
     conclusion: dict[str, Any]
     degraded: Annotated[list[str], operator.add]  # notes about fallbacks, missing data, failures
 

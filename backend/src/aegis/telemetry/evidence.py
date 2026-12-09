@@ -221,8 +221,12 @@ async def replay_evidence(key: str, backend: TelemetryBackend | None = None) -> 
         item = (await db.execute(select(EvidenceItem).where(EvidenceItem.key == key))).scalar_one_or_none()
         if item is None:
             raise KeyError(key)
-        if not item.template or item.template.startswith("test:"):
-            raise TemplateError("derived evidence is replayed through the evidence it cites")
+        if not item.template or ":" in item.template:
+            raise TemplateError(
+                "derived evidence is replayed through the evidence it cites"
+                if item.kind == "test"
+                else "knowledge evidence is pinned to the corpus digest stored with it, not re-queried"
+            )
         params = {k: v for k, v in item.params.items() if k not in ("step_s", "anchor")}
         step = int(item.params.get("step_s", 15))
         anchor = datetime.fromisoformat(item.params["anchor"])
@@ -252,6 +256,7 @@ async def record_derived(
     result: dict[str, Any],
     summary: str,
     cites: list[str],
+    kind: str = "test",
 ) -> str:
     """Store evidence computed from other evidence (a falsification-test verdict, for instance).
 
@@ -266,9 +271,9 @@ async def record_derived(
             EvidenceItem(
                 key=key,
                 incident_id=incident_id,
-                kind="test",
+                kind=kind,
                 source="aegis",
-                template=f"test:{name}",
+                template=f"{'kb' if kind == 'knowledge' else kind}:{name}",
                 query=description,
                 params=params,
                 result=body,

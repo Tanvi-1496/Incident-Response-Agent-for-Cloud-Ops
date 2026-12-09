@@ -11,13 +11,24 @@ import pytest
 from sqlalchemy import select
 
 from aegis.core.config import get_settings
-from aegis.db.models import AgentRun, Change, EvidenceItem, Hypothesis, Incident, IncidentEvent, LLMCall
+from aegis.db.models import (
+    AgentRun,
+    Change,
+    EvidenceItem,
+    Hypothesis,
+    Incident,
+    IncidentEvent,
+    LLMCall,
+    MemoryItem,
+)
 from aegis.db.session import session_scope
-from aegis.orchestration.worker import Investigator
+from aegis.knowledge.memory import recall
+from aegis.orchestration.worker import Investigator, handle_job
 from aegis.proving.synth import ScenarioSpec, absolute_changes, write_fixtures
 from aegis.security.webhook import sign
+from aegis.telemetry.catalogue import TemplateError
 from aegis.telemetry.evidence import replay_evidence
-from tests.integration.helpers import client
+from tests.integration.helpers import client, login, make_user
 
 pytestmark = pytest.mark.integration
 
@@ -107,7 +118,16 @@ async def test_bad_deploy_is_identified_with_cited_evidence(db: None, fixtures_d
         runs = {r.agent: r.status for r in (await db.execute(select(AgentRun))).scalars()}
         assert runs == {
             a: "succeeded"
-            for a in ("triage", "infrastructure", "logs", "deployments", "correlation", "rca", "verification")
+            for a in (
+                "triage",
+                "infrastructure",
+                "logs",
+                "deployments",
+                "correlation",
+                "rca",
+                "verification",
+                "knowledge",
+            )
         }
         providers = set((await db.execute(select(LLMCall.provider))).scalars())
         assert providers == {"heuristic"}
@@ -124,6 +144,39 @@ async def test_bad_deploy_is_identified_with_cited_evidence(db: None, fixtures_d
         ).scalar_one()
     replay = await replay_evidence(ev.key)
     assert replay.match, (replay.summary_then, replay.summary_now)
+
+    # Knowledge is attached to the conclusion as cited, recorded evidence; it does not move confidence.
+    kb = result["knowledge"]["by_hypothesis"][top.label]
+    cited = [c["doc_id"] for c in kb["citations"]]
+    assert {"rb-bad-deployment-rollback", "pm-2026-014"} & set(cited), cited
+    async with session_scope() as db:
+        item = (await db.execute(select(EvidenceItem).where(EvidenceItem.key == kb["evidence"]))).scalar_one()
+        assert item.kind == "knowledge" and item.template == "kb:retrieval"
+        assert item.result["collection"].startswith("aegis_kb__")
+    with pytest.raises(TemplateError):
+        await replay_evidence(item.key)
+
+    # A human confirms the root cause through the API; the memorise job stores it; a similar incident recalls it.
+    await make_user("rita", "responder")
+    async with client() as c:
+        r = await c.post(
+            "/api/v1/incidents/INC-0001/feedback",
+            headers=await login(c, "rita"),
+            json={
+                "target_type": "hypothesis",
+                "target_id": str(top.id),
+                "verdict": "confirm_root_cause",
+                "reason": "rolled back 1.9.0 and errors stopped",
+            },
+        )
+        assert r.status_code == 201, r.text
+    await handle_job(Investigator(), "memorise", {"incident": "INC-0001", "user_id": None})
+    async with session_scope() as db:
+        mem = (await db.execute(select(MemoryItem))).scalar_one()
+        assert mem.fault_class == "deployment_regression" and mem.service == "orders"
+    found = await recall(mem.fingerprint_text, k=3)
+    assert [f.incident for f in found] == ["INC-0001"]
+    assert await recall(mem.fingerprint_text, k=3, exclude="INC-0001") == []
 
 
 async def test_pool_exhaustion_without_deploy(db: None, fixtures_dir: Path) -> None:
