@@ -44,6 +44,8 @@ class CorrelationReport(BaseModel):
     origin_service: str | None = None
     first_onset: datetime | None = None
     changes_before_onset: list[ChangeCandidate] = Field(default_factory=list)
+    # AEGIS's own remediations before onset: context, never evidence of a code or config regression.
+    remediations_before_onset: list[ChangeCandidate] = Field(default_factory=list)
     summary: str = ""
 
 
@@ -67,6 +69,7 @@ def correlate(evidence: list[Evidence], primary: str | None = None) -> Correlati
     first = onsets[0].onset if onsets else None
 
     changes: list[ChangeCandidate] = []
+    remediations: list[ChangeCandidate] = []
     if first is not None:
         for e in evidence:
             svc = e.params.get("service", "")
@@ -85,10 +88,12 @@ def correlate(evidence: list[Evidence], primary: str | None = None) -> Correlati
                         )
             if e.template == "recent_changes":
                 for c in e.stats.get("changes", []):
+                    if c.get("source") == "prometheus:build_info":
+                        continue  # the build_info evidence above already reports this version change
                     at = _parse(c["ts"])
                     if at and first - CHANGE_LOOKBACK <= at <= first + timedelta(minutes=2):
                         what = f"{c['kind']} {c.get('revision') or ''}".strip()
-                        changes.append(
+                        (remediations if c.get("kind") == "remediation" else changes).append(
                             ChangeCandidate(
                                 service=svc,
                                 what=what,
@@ -98,6 +103,7 @@ def correlate(evidence: list[Evidence], primary: str | None = None) -> Correlati
                             )
                         )
     changes.sort(key=lambda c: c.minutes_before_onset)
+    remediations.sort(key=lambda c: c.minutes_before_onset)
     if onsets:
         first_by_service: dict[str, Onset] = {}
         for o in onsets:
@@ -111,8 +117,16 @@ def correlate(evidence: list[Evidence], primary: str | None = None) -> Correlati
             summary += f" {c.service}: {c.what} {c.minutes_before_onset:g} min before first onset."
         else:
             summary += " No recorded change in the 30 minutes before onset."
+        if remediations:
+            r = remediations[0]
+            summary += f" AEGIS ran {r.what} on {r.service} {r.minutes_before_onset:g} min before onset (context only)."
     else:
         summary = "No degraded signal with a measurable onset."
     return CorrelationReport(
-        onsets=onsets, origin_service=origin, first_onset=first, changes_before_onset=changes, summary=summary
+        onsets=onsets,
+        origin_service=origin,
+        first_onset=first,
+        changes_before_onset=changes,
+        remediations_before_onset=remediations,
+        summary=summary,
     )

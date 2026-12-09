@@ -6,6 +6,7 @@ from aegis.api.routers import (
     analytics,
     audit,
     auth,
+    changes,
     health,
     incidents,
     investigation,
@@ -36,4 +37,5 @@ ROUTERS: list[APIRouter] = [
     rca.router,
     telemetry.router,
     knowledge.router,
+    changes.router,
 ]

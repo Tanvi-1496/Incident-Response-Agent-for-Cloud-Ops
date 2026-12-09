@@ -484,3 +484,15 @@ export interface MemoryRow {
   confirmed_by: string | null;
   created_at: string;
 }
+
+// ---- change intelligence ----
+export interface ChangeRow {
+  ts: string;
+  kind: "deployment" | "config" | "scale" | "image" | "remediation";
+  namespace: string;
+  target: string;
+  revision: string | null;
+  summary: string;
+  details: Record<string, unknown>;
+  source: string;
+}

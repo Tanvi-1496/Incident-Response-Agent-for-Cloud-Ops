@@ -14,6 +14,7 @@ import type { AgentStat, Incident } from "@/lib/api/types";
 import { STATUS_LABEL, type IncidentStatus } from "@/lib/domain";
 import { fmtDuration, fmtNumber, fmtSeconds, humanise, statusGlyph, verdictGlyph } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import { ChangeLog } from "./ChangeLog";
 
 const WINDOWS = [1, 7, 30] as const;
 
@@ -181,6 +182,7 @@ export function CommandCenterPage() {
           )}
         </Panel>
       </div>
+      <ChangeLog />
     </Page>
   );
 }

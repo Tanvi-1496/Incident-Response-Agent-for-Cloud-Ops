@@ -11,6 +11,7 @@ import type {
   KnowledgeDocSummary,
   KnowledgeSearch,
   MemoryRow,
+  ChangeRow,
 } from "./types";
 
 export const qk = {
@@ -238,4 +239,13 @@ export function useKnowledgeDoc(id: string | null) {
 
 export function useMemory() {
   return useQuery({ queryKey: ["knowledge", "memory"], queryFn: () => api<MemoryRow[]>("/knowledge/memory") });
+}
+
+// ---- change intelligence ----
+export function useChanges(hours: number, service?: string) {
+  return useQuery({
+    queryKey: ["changes", hours, service ?? ""],
+    queryFn: () => api<ChangeRow[]>("/changes", { query: { hours, ...(service ? { service } : {}) } }),
+    refetchInterval: 60_000,
+  });
 }

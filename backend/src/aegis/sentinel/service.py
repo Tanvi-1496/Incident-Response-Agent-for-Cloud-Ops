@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from aegis.changes.service import scan_versions
 from aegis.core.clock import utcnow
 from aegis.core.config import get_settings
 from aegis.core.heartbeat import beat
@@ -39,6 +40,7 @@ from aegis.telemetry.summarise import ABS_FLOOR
 log = get_logger(__name__)
 STATE_KEY = "aegis:sentinel:state"
 REFERENCE_REFRESH_S = 300
+CHANGE_SCAN_S = 60
 
 
 @dataclass(frozen=True)
@@ -236,6 +238,19 @@ async def run_cycle(backend: TelemetryBackend | None = None, now: datetime | Non
         if refresh_refs:
             async with session_scope() as db:
                 windows = await disturbed_windows(db, svc, start, now)
+        if await r.set(f"aegis:changes:scan:{svc}", "1", ex=CHANGE_SCAN_S, nx=True):
+            # Change Intelligence from telemetry: a new build_info version series is a deployment.
+            try:
+                bi = get_template("build_info")
+                res_bi = await backend.fetch(
+                    bi, bi.render({"service": svc}), {"service": svc}, start, now, 60
+                )
+                async with session_scope() as db:
+                    found = await scan_versions(r, db, svc, ns, res_bi.get("series", []))
+                if found:
+                    summary.setdefault("deployments", []).append({"service": svc, "versions": found})
+            except TelemetryUnavailable as e:
+                summary["errors"].append(f"{svc}:build_info: {e}")
         for w in WATCHES:
             t = get_template(w.template)
             field = f"{svc}:{w.template}"

@@ -217,7 +217,15 @@ def _deploy_reason(ctx: IncidentContext, t: TriageOutput, ev: list[Evidence]) ->
                 faults.append("deployment_regression")
         if e.template == "recent_changes" and e.stats.get("count"):
             kinds = {c["kind"] for c in e.stats.get("changes", [])}
-            findings.append(Finding(statement=e.summary, evidence=[e.key], significance="high"))
+            # AEGIS's own remediations are context, not a suspect change in code or configuration.
+            only_ours = kinds <= {"remediation"}
+            findings.append(
+                Finding(
+                    statement=e.summary + (" (AEGIS remediation only)" if only_ours else ""),
+                    evidence=[e.key],
+                    significance="low" if only_ours else "high",
+                )
+            )
             for k, f in (
                 ("deployment", "deployment_regression"),
                 ("image", "deployment_regression"),

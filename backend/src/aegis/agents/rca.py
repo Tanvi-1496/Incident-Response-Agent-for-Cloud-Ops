@@ -112,11 +112,11 @@ def heuristic_rca(
                     e = by_key.get(k)
                     if e and e.template in sig and k not in support:
                         if (
-                            fault == "deployment_regression"
-                            and e.template == "error_logs"
+                            fault in ("deployment_regression", "config_change")
+                            and e.template in ("error_logs", "recent_changes")
                             and not corr.changes_before_onset
                         ):
-                            continue
+                            continue  # no code/config change before onset: these cannot support it
                         support.append(k)
                         sources.add(e.kind)
                         score += weights[fnd.significance]

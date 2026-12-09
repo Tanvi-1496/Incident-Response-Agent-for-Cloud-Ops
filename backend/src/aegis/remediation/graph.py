@@ -245,6 +245,22 @@ async def execute_node(state: RemediationState) -> dict[str, Any]:
                 p.rollback = result["rollback"]
             if ok:
                 sim = " (local simulation)" if result.get("simulated") else ""
+                from aegis.changes.service import record_change
+
+                # AEGIS's own actions belong in the change log: the next investigation must see them.
+                await record_change(
+                    db,
+                    ts=p.executed_at or utcnow(),
+                    kind="remediation",
+                    target=str(p.target["name"]),
+                    namespace=str(p.target.get("namespace") or "meridian"),
+                    revision=p.key,
+                    summary=f"AEGIS {p.action_type} on {p.target['name']} for {inc.key} "
+                    f"via the {result.get('executor')} executor{sim}",
+                    details={"action": p.key, "incident": inc.key, "params": p.params},
+                    source="aegis-warden",
+                    dedup_key=f"action:{p.key}",
+                )
                 await _move(
                     db,
                     inc,
