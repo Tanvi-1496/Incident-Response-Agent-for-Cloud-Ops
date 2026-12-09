@@ -18,9 +18,9 @@ Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit 
 | 6 | LangGraph orchestration + agents (triage, 3 specialists, RCA) | ✅ Demonstrated |
 | 7 | RAG knowledge + validated memory | ✅ Demonstrated |
 | 8 | Sentinel anomaly detection + MLflow | ✅ Integration-tested, demonstrated live (one false alarm found and fixed) |
-| 9 | RCA + Hypothesis Tribunal | 🟡 Tribunal, Evidence Ledger, correlation, evidence replay + decision-graph APIs done. **Remaining:** topology/blast radius, cross-service incident grouping, Change Intelligence API |
+| 9 | RCA + Hypothesis Tribunal | 🟡 Tribunal, Evidence Ledger, correlation, replay, decision graph, **topology from traces + blast radius + topology-aware grouping (integration-tested; topology snapshot verified live; grouping not yet demonstrated live)**. **Remaining:** Change Intelligence API |
 | 10 | Remediation engine (Warden) | ✅ **Demonstrated** end to end on Compose (INC-0012: detection → RCA → plan → pre-flight → approval → restart → verified → resolved → report) |
-| 11 | Frontend pages on real APIs | 🟡 Incidents, Investigation Workspace, Approvals, Report written on real APIs (typecheck/lint/tests pass); browser verification and remaining pages in progress |
+| 11 | Frontend pages on real APIs | 🟡 **Demonstrated** (browser, live stack): Command Center, Live Incidents, Investigation Workspace, Approvals, Report, Agents (Decision Graph), Topology. **Remaining:** RCA Explorer, Metrics, Logs, History, Knowledge, Analytics, Settings & Policies (honest placeholders today) |
 | 12 | Proving Ground scenarios + benchmarks | 🟡 Seeded fixture generator exists; scenario catalogue/runner/report remain |
 | 13 | Docker/K8s/Helm | 🟡 Images + Compose done; Helm/kind remain |
 | 14 | CI/CD | ⬜ |
@@ -113,20 +113,51 @@ Run 4 (`aegis demo inject inventory db_pool_leak` at 18:31:12 UTC):
   level now always counts as bad in verification (`test_judge_saturated_resource_is_never_recovered_by_a_wide_band`).
   Investigation used the deterministic heuristic router (no LLM key in the sandbox).
 
+### Phase 9/10/11 — verification cycle (2026-12-09, live runs 5 and 6)
+
+| Found | Where | Fix + regression test |
+|---|---|---|
+| One inventory fault opened **3 incidents in 13 ms** | concurrent Alertmanager requests vs check-then-insert | transaction advisory lock in `ingest_alert` — `test_concurrent_grouping.py` (fails without the fix) |
+| Report said "via the **None** executor" and lost the local-simulation label | wrong key path into `result.execution` | fixed; `test_remediation.py` now asserts the exact line (the old test passed on timeline text) |
+| A resolved incident could be acknowledged (distorts MTTA) | API and UI | API 409 (`test_api_core.py`); UI hides the button; E2E checks both |
+| Report rendered as raw markdown text | ReportPage | react-markdown + GFM, raw HTML never rendered (Vitest injects `<img onerror>`; E2E asserts no `img/script/iframe`) |
+| Approval Center evidence chips did nothing | ApprovalsPage | open the workspace Ledger on the item (`?evidence=`; E2E-checked) |
+| 37 px overflow on every page at 390 px | top bar | compact search; demo label kept but shortened on phones |
+| Pool band ±1.19 (wider than the metric) in run 4 | verification baseline overlap | saturated points always count as bad (`test_judge_saturated_…`) |
+
+Run 6 (fault 19:00:24 → INC-0019 detected 19:02:31 → approved **in the browser** 19:04:57 → resolved after
+verification): RCA H1 pool exhaustion in inventory 78 % (3 tests survived); ACT-0011 `rollout_restart` RCI 84;
+execution `{"executor":"compose","simulated":true}`; audit approval/execute_started/execute_succeeded 1/1/1 and the
+chain verifies; report states "via the compose executor (local simulation)"; exactly one inventory incident.
+Duplicates from run 5 (before the race fix) were rejected/closed through the API with recorded reasons.
+
+New since Phase 10: `GET /analytics/summary` (medians and p90 with sample sizes; null, not 0, when empty);
+`aegis/topology` (Jaeger dependencies → sanitised graph, snapshots refreshed by the Sentinel every 5 min; verified
+live: 6 services, 5 call paths); `GET /topology`, `POST /topology/refresh` (responder, audited),
+`GET /incidents/{key}/blast-radius`; grouping of dependants' alerts into the dependency's open incident.
+
 ## Tests (all actually run)
 
 | Date | Suite | Result |
 |---|---|---|
-| 2026-12-09 | Backend unit + integration, `uv run pytest` (Postgres + Redis + OPA) | **194 passed** (after live-demo fixes) |
-| 2026-12-09 | ruff check, ruff format, mypy --strict on `src` (104 files) | Clean. `mypy tests` is not clean (≈38 typing errors in test files, pre-existing style); not enforced |
-| 2026-12-09 | Frontend: typecheck, ESLint, Vitest (3 files, 21 tests) | Passed with the new Phase 11 pages |
+| 2026-12-09 19:13 | Backend unit + integration, `uv run pytest` (Postgres + Redis + OPA) | **208 passed** (27 s) |
+| 2026-12-09 19:13 | ruff check, ruff format, mypy --strict on `src` (109 files) | Clean. `mypy tests` is not clean (≈38 typing errors in test files, pre-existing style); not enforced |
+| 2026-12-09 19:13 | Frontend: typecheck, ESLint, Vitest (7 files, 35 tests) | Passed |
+| 2026-12-09 19:05 | `scripts/e2e/live-demo.mjs` (live run 6, approval through the UI) | **16/16 product checks passed**; the script's own mobile step crashed (script bug, fixed) |
+| 2026-12-09 19:11 | Browser rechecks (Playwright, 1440 px and 390 px) | 7 pages: 0 px horizontal overflow at 390 px; no console errors |
 | 2026-12-09 | `aegis eval retrieval` (Qdrant + bge) | See docs/evaluation/retrieval.md |
 | 2026-12-09 | `aegis eval anomaly --nab`, `--full-nab`, `--stl-parity` | Complete; see docs/evaluation/anomaly-detection.md |
 
 ## Known issues / limitations
 
 * The login endpoint rate-limits (429) aggressive polling scripts — by design; poll with one token.
-* Cross-service alerts open separate incidents (gateway vs orders) — Phase 9 grouping.
+* Topology-aware grouping is integration-tested only: in run 6 (before it was deployed) the orders and gateway
+  symptoms opened their own incidents (INC-0018, INC-0020). A dependant's alert that arrives *before* its cause's
+  is linked, not merged. A fresh live run is the first task of the next milestone.
+* Verification baselines are contaminated by back-to-back demo runs (the 30 min before an incident can contain the
+  previous fault; INC-0016 showed a pool baseline of 1.0). The saturation guard keeps verdicts correct; a proper
+  fix (exclude other incidents' active periods) is a redesign, deferred. Space demo runs ≥ 30 min apart.
+* The Agents page shows wall-clock seconds per run ("0s" for fast heuristic runs); the Command Center has ms.
 * An escalated incident can absorb unrelated alerts on the same fingerprint within the 30-min dedup window.
 * Retrieval and synthetic-anomaly numbers are optimistic (author-labelled / used during development).
 * Sentinel is weak on real NAB data; Prometheus rules remain the primary alert source.
@@ -150,11 +181,12 @@ Run 4 (`aegis demo inject inventory db_pool_leak` at 18:31:12 UTC):
 
 ## Next tasks (in order)
 
-1. Phase 11: verify the new pages in a browser against the live stack; Vitest for them; remaining pages
-   (Command Center, Agents/Decision Graph, RCA Explorer, Settings); Playwright E2E of the full demo, driven
-   through the UI approval (replaces the ad-hoc API driver script).
-2. Phase 9 remainder: topology graph from traces + blast radius; cross-service grouping; Change Intelligence API.
-3. Phase 12: Proving Ground scenarios (≥10) + runner + report; Phase 13 Helm/kind; Phase 14 CI; Phase 15 docs/zip.
+1. **Next milestone — remaining Phase 11 pages** on existing APIs where they exist (History, RCA Explorer,
+   Settings & Policies with audit log + users + system status), plus one live E2E run (also demonstrates
+   topology grouping live). Metrics/Logs/Knowledge pages need small read-only query APIs first.
+2. Phase 9: Change Intelligence API (deploy/config changes → correlation).
+3. Phase 12 Proving Ground; Phase 13 Helm/kind; Phase 14 CI (run the backend gate, frontend gate, and the E2E
+   script on Compose); Phase 15 docs, zip, PowerShell commands.
 
 ## Decisions confirmed by the owner
 
