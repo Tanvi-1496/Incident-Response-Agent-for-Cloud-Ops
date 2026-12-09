@@ -23,6 +23,7 @@ spec:
               valueFrom: { secretKeyRef: { name: meridian, key: db-password } }
           readinessProbe: { exec: { command: [pg_isready, -U, meridian] }, periodSeconds: 5 }
           ports: [{ containerPort: 5432 }]
+          resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 256Mi } }
 ---
 apiVersion: v1
 kind: Service
@@ -38,7 +39,11 @@ spec:
   template:
     metadata: { labels: { app: meridian-redis } }
     spec:
-      containers: [{ name: redis, image: "redis:7-alpine", ports: [{ containerPort: 6379 }] }]
+      containers:
+        - name: redis
+          image: "redis:7-alpine"
+          ports: [{ containerPort: 6379 }]
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
 ---
 apiVersion: v1
 kind: Service

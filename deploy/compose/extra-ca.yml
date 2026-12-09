@@ -1,0 +1,27 @@
+# Optional: build behind a TLS-inspecting corporate proxy.
+# Package installs inside the image builds fail with certificate errors when a proxy re-signs HTTPS traffic. Export
+# the proxy's root certificate (PEM) and pass it to the builds as a BuildKit secret; it is never written into a layer.
+#
+#   PowerShell:  $env:AEGIS_EXTRA_CA = "C:\certs\corporate-root.pem"
+#                docker compose -f docker-compose.yml -f deploy/compose/extra-ca.yml --profile obs --profile demo --profile ml up -d --build
+#   bash:        AEGIS_EXTRA_CA=/path/to/corporate-root.pem docker compose -f docker-compose.yml -f deploy/compose/extra-ca.yml ... up -d --build
+x-ca-build: &ca-build
+  secrets: [extra_ca]
+
+secrets:
+  extra_ca:
+    file: ${AEGIS_EXTRA_CA:?set AEGIS_EXTRA_CA to the PEM file of your proxy's root certificate}
+
+services:
+  migrate: { build: *ca-build }
+  api: { build: *ca-build }
+  worker: { build: *ca-build }
+  warden: { build: *ca-build }
+  sentinel: { build: *ca-build }
+  web: { build: *ca-build }
+  gateway: { build: *ca-build }
+  catalog: { build: *ca-build }
+  orders: { build: *ca-build }
+  inventory: { build: *ca-build }
+  payments: { build: *ca-build }
+  psp-sim: { build: *ca-build }

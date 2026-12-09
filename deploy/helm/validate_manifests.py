@@ -13,7 +13,9 @@ from kubernetes.client import ApiClient
 
 MODELS = {"Deployment": "V1Deployment", "Service": "V1Service", "Secret": "V1Secret", "ConfigMap": "V1ConfigMap",
           "Job": "V1Job", "ServiceAccount": "V1ServiceAccount", "Role": "V1Role", "RoleBinding": "V1RoleBinding",
-          "NetworkPolicy": "V1NetworkPolicy", "Ingress": "V1Ingress", "Namespace": "V1Namespace"}
+          "NetworkPolicy": "V1NetworkPolicy", "Ingress": "V1Ingress", "Namespace": "V1Namespace",
+          "ValidatingAdmissionPolicy": "V1ValidatingAdmissionPolicy",
+          "ValidatingAdmissionPolicyBinding": "V1ValidatingAdmissionPolicyBinding"}
 
 def diff(a, b, path=""):
     out = []
@@ -27,6 +29,24 @@ def diff(a, b, path=""):
         for i, (x, y) in enumerate(zip(a, b or [])):
             out += diff(x, y, f"{path}[{i}]")
     return out
+
+def hardening(d):
+    """The rules of templates/admission.yaml, applied offline to every pod template (the chart must pass its own policy)."""
+    if d["kind"] not in ("Deployment", "Job", "StatefulSet", "DaemonSet"):
+        return []
+    spec = d["spec"]["template"]["spec"]
+    probs = [f"host {k}" for k in ("hostNetwork", "hostPID", "hostIPC") if spec.get(k)]
+    for c in spec["containers"] + spec.get("initContainers", []):
+        sc = c.get("securityContext") or {}
+        if sc.get("privileged"):
+            probs.append(f"{c['name']}: privileged")
+        if sc.get("allowPrivilegeEscalation"):
+            probs.append(f"{c['name']}: allowPrivilegeEscalation")
+    for c in spec["containers"]:
+        if "memory" not in ((c.get("resources") or {}).get("limits") or {}):
+            probs.append(f"{c['name']}: no memory limit")
+    return probs
+
 
 c = ApiClient(); bad = 0; n = 0
 for f in sys.argv[1:]:
@@ -43,5 +63,7 @@ for f in sys.argv[1:]:
         lost = [p for p in diff(d, back) if not p.endswith(".data") or d["kind"] not in ("Secret", "ConfigMap")]
         if lost:
             bad += 1; print("UNKNOWN FIELDS", d["kind"], d["metadata"].get("name"), lost)
+        if probs := hardening(d):
+            bad += 1; print("ADMISSION POLICY", d["kind"], d["metadata"].get("name"), probs)
 print(f"{n} documents, {bad} with problems")
 sys.exit(1 if bad else 0)

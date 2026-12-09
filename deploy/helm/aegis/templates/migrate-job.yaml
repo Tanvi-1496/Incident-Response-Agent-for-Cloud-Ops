@@ -20,3 +20,4 @@ spec:
           command: ["sh", "-c", "aegis migrate && if [ -n \"$AEGIS_BOOTSTRAP_ADMIN_PASSWORD\" ]; then aegis bootstrap; fi"]
           env: {{- include "aegis.env" . | nindent 12 }}
           securityContext: {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          resources: {{- toYaml .Values.migrate.resources | nindent 12 }}

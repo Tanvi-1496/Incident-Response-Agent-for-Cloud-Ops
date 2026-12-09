@@ -39,6 +39,8 @@ secrets:
 opa:
   policiesConfigMap: aegis-policies
 
+migrate:
+  resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 384Mi } }
 api:
   replicas: 1
   resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 512Mi } }
@@ -62,7 +64,16 @@ warden:
   namespaces: [meridian]
   services: [gateway, catalog, orders, inventory, payments]
   actionTimeoutSeconds: 60
+  # Egress to the Kubernetes API server is allowed only to this range (narrow it to your control plane's address).
+  apiServerCidr: 0.0.0.0/0
   resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 256Mi } }
+
+# Built-in admission control (ValidatingAdmissionPolicy, Kubernetes >= 1.30; no extra controller): in the AEGIS
+# namespace and every Warden namespace, refuse privileged containers, privilege escalation, host namespaces and
+# containers without CPU/memory limits. validationActions: Deny, or Warn/Audit to roll it out gradually.
+admissionPolicies:
+  enabled: true
+  validationActions: [Deny]
 
 ingress:
   enabled: false

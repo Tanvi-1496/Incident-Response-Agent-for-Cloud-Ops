@@ -2,6 +2,8 @@
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
+# Apply Debian security updates published after the base image was built (Trivy gate in CI).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 # Optional extra CA (corporate TLS-inspecting proxies): docker build --secret id=extra_ca,src=ca.crt
 RUN --mount=type=secret,id=extra_ca,required=false \

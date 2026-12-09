@@ -38,6 +38,11 @@ x-aegis-env: &aegis-env
   AEGIS_OTEL_ENDPOINT: ${AEGIS_OTEL_ENDPOINT:-}
   AEGIS_CORS_ORIGINS: '["http://localhost:8080","http://localhost:5173"]'
 
+# Every service that runs the backend image declares how to build it. With only one of them building it, Compose
+# tried to *pull* aegis/backend:dev for the others first and failed on a clean machine ("pull access denied").
+x-backend-build: &backend-build
+  context: ./backend
+
 x-meridian: &meridian
   image: aegis/meridian:dev
   build: { context: ./demo/meridian }
@@ -105,7 +110,7 @@ services:
   # ------------------------------------------------------------------ AEGIS
   migrate:
     image: aegis/backend:dev
-    build: { context: ./backend }
+    build: *backend-build
     command: ["sh", "-c", "aegis migrate && aegis bootstrap || true"]
     environment: *aegis-env
     depends_on:
@@ -114,6 +119,7 @@ services:
 
   api:
     image: aegis/backend:dev
+    build: *backend-build
     restart: unless-stopped
     mem_limit: 512m
     command: ["aegis", "api", "--host", "0.0.0.0", "--port", "8000"]
@@ -131,6 +137,7 @@ services:
 
   worker:
     image: aegis/backend:dev
+    build: *backend-build
     restart: unless-stopped
     mem_limit: 768m
     command: ["aegis", "worker"]
@@ -153,6 +160,7 @@ services:
     # The only component allowed to change the demo system. In Compose it controls Meridian through
     # its admin API ("compose" executor); in Kubernetes it uses a namespace-scoped ServiceAccount.
     image: aegis/backend:dev
+    build: *backend-build
     restart: unless-stopped
     mem_limit: 256m
     command: ["aegis", "warden", "--host", "0.0.0.0", "--port", "8100"]
@@ -295,6 +303,7 @@ services:
   # ------------------------------------------------------------------ ML (profile ml)
   sentinel:
     image: aegis/backend:dev
+    build: *backend-build
     profiles: [ml]
     restart: unless-stopped
     mem_limit: 512m

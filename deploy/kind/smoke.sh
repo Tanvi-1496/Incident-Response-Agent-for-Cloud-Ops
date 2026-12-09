@@ -16,6 +16,10 @@ check "Warden may patch deployments in meridian" "kubectl auth can-i patch deplo
 check "Warden may NOT patch deployments in kube-system" "kubectl auth can-i patch deployments -n kube-system --as=$SA | grep -qx no"
 check "Warden may NOT delete deployments in meridian" "kubectl auth can-i delete deployments -n meridian --as=$SA | grep -qx no"
 check "Warden may NOT read secrets in meridian" "kubectl auth can-i get secrets -n meridian --as=$SA | grep -qx no"
+# ValidatingAdmissionPolicy (server-side dry run: nothing is created).
+check "admission refuses a privileged pod in meridian" "kubectl -n meridian run vap-priv --image=redis:7-alpine --dry-run=server --privileged --overrides='{\"spec\":{\"containers\":[{\"name\":\"vap-priv\",\"image\":\"redis:7-alpine\",\"securityContext\":{\"privileged\":true},\"resources\":{\"limits\":{\"memory\":\"64Mi\"}}}]}}' 2>&1 | grep -q 'privileged containers are not allowed'"
+check "admission refuses a pod without a memory limit" "kubectl -n meridian run vap-nolimit --image=redis:7-alpine --dry-run=server 2>&1 | grep -q 'memory limit'"
+check "admission accepts a compliant pod" "kubectl -n meridian run vap-ok --image=redis:7-alpine --dry-run=server --overrides='{\"spec\":{\"containers\":[{\"name\":\"vap-ok\",\"image\":\"redis:7-alpine\",\"resources\":{\"limits\":{\"memory\":\"64Mi\"}}}]}}'"
 check "API pod has no ServiceAccount token" "! kubectl -n $NS exec deploy/aegis-api -- test -e /var/run/secrets/kubernetes.io/serviceaccount/token"
 
 # The executor itself, inside the Warden pod, against the real API server.

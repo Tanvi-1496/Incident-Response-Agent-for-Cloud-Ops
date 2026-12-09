@@ -22,6 +22,8 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH" \
     HF_HOME=/data/models FASTEMBED_CACHE_PATH=/data/models MLFLOW_DISABLE_AGENT_HINT=1
 WORKDIR /app
+# Apply Debian security updates published after the base image was built (Trivy gate in CI).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --create-home aegis && mkdir -p /data/models && chown -R 10001 /data
 COPY --from=build --chown=10001 /app /app
 USER 10001

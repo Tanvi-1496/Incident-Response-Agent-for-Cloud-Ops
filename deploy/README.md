@@ -23,8 +23,17 @@ What it creates:
 * **warden**, the only component with write access to workloads: a ServiceAccount bound to a namespaced **Role**
   (never a ClusterRole) in each namespace listed in `warden.namespaces`, limited to `get/list/patch` on
   Deployments and read-only ReplicaSets (needed for rollback). OPA refuses other namespaces as well. A
-  NetworkPolicy admits only the API and the worker to Warden, which also requires its bearer token. Every other
-  pod runs with `automountServiceAccountToken: false`.
+  NetworkPolicy admits only the API and the worker to Warden, which also requires its bearer token, and limits
+  Warden's **egress** to DNS, Postgres (audit log), OPA and the Kubernetes API server (`warden.apiServerCidr`,
+  default `0.0.0.0/0` on ports 443/6443: narrow it to your control plane). Every other pod runs with
+  `automountServiceAccountToken: false`.
+* **Admission control** (`admissionPolicies.enabled`, default true): a built-in **ValidatingAdmissionPolicy**
+  (CEL, Kubernetes ≥ 1.30, no extra controller such as Kyverno or Gatekeeper) bound to the release namespace and
+  every namespace in `warden.namespaces`. It refuses privileged containers, `allowPrivilegeEscalation: true`, host
+  network/PID/IPC and containers without a memory limit, so a remediation cannot introduce such a pod either. Use
+  `admissionPolicies.validationActions: [Warn, Audit]` to roll it out without blocking. Installing it needs
+  permission to create cluster-scoped `admissionregistration.k8s.io` objects. Every pod the chart and
+  `deploy/kind/meridian.yaml` create is checked against the same rules offline.
 * **Secrets** come only from a Kubernetes Secret: give your own with `secrets.existingSecret` (keys `database-url`,
   `jwt-secret`, `webhook-secret`, `warden-token`, optional `gemini-api-key`, `anthropic-api-key`, `openai-api-key`,
   `bootstrap-admin-password`), or let the chart generate random ones on first install (reused on upgrade, kept on
@@ -44,13 +53,21 @@ cd backend && uv run python ../deploy/helm/validate_manifests.py /tmp/aegis.yaml
 `validate_manifests.py` round-trips every document through the typed Kubernetes models and reports unknown,
 misplaced or missing required fields (checked against deliberately broken manifests).
 
+Upgrade and removal:
+
+```bash
+helm upgrade aegis deploy/helm/aegis -n aegis --reuse-values   # reruns the migrate Job; generated secrets are kept
+helm uninstall aegis -n aegis                                   # the generated Secret is kept (resource-policy: keep)
+```
+
 ## kind
 
 `deploy/kind/up.sh` creates a single-node cluster, loads the locally built images, deploys Meridian into the
 `meridian` namespace (`deploy/kind/meridian.yaml`) and installs the chart with the Kubernetes executor.
 `deploy/kind/smoke.sh` then checks readiness, the API and web proxy, the Warden RBAC boundaries
 (`kubectl auth can-i` as the Warden ServiceAccount: patch in `meridian` yes; `kube-system`, delete and secrets
-no) and runs the Kubernetes executor inside the Warden pod: server-side dry run, a real rollout restart, scale to
+no), the admission policy (server-side dry runs of a privileged pod, a pod without limits and a compliant pod)
+and runs the Kubernetes executor inside the Warden pod: server-side dry run, a real rollout restart, scale to
 2 and roll back to 1, and a refused patch in `kube-system`.
 
 **Status:** not yet run successfully. In the development sandbox the kind control plane could not start any pod

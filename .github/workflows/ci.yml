@@ -81,9 +81,71 @@ jobs:
           helm template aegis deploy/helm/aegis -n aegis > /tmp/a.yaml
           helm template aegis deploy/helm/aegis -n aegis --set ingress.enabled=true --set bundled.enabled=false \
             --set secrets.existingSecret=aegis --set sentinel.enabled=false > /tmp/b.yaml
-      - name: Validate against the Kubernetes models
+          helm template aegis deploy/helm/aegis -n aegis --set warden.executor=kubernetes \
+            --set 'admissionPolicies.validationActions={Warn,Audit}' > /tmp/c.yaml
+      - name: Validate against the Kubernetes models and the chart's own admission policy
         working-directory: backend
-        run: uv run python ../deploy/helm/validate_manifests.py /tmp/a.yaml /tmp/b.yaml ../deploy/kind/meridian.yaml
+        run: uv run python ../deploy/helm/validate_manifests.py /tmp/a.yaml /tmp/b.yaml /tmp/c.yaml ../deploy/kind/meridian.yaml
+
+  compose:
+    name: Compose (config, no registry pulls for local images)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker compose config (all profiles, and with the extra-CA override)
+        run: |
+          docker compose --profile obs --profile demo --profile ml config -q
+          echo dummy > /tmp/ca.pem
+          AEGIS_EXTRA_CA=/tmp/ca.pem docker compose -f docker-compose.yml -f deploy/compose/extra-ca.yml \
+            --profile obs --profile demo --profile ml config -q
+      - name: Local images are built, never pulled (regression for "pull access denied for aegis/backend")
+        env:
+          AEGIS_ALERT_WEBHOOK_SECRET: ci-dry-run-only   # normally written to .env by scripts/aegis.(ps1|sh)
+        run: |
+          set -o pipefail
+          docker compose --profile obs --profile demo --profile ml --dry-run up -d --build 2>&1 | tee /tmp/dry.log
+          if grep -E "Image aegis/[a-z]+:dev +Pull" /tmp/dry.log; then echo "Compose would pull a local image"; exit 1; fi
+
+  windows:
+    name: Windows (PowerShell helper, backend unit tests)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse and lint scripts/aegis.ps1
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/scripts/aegis.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors; exit 1 }
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) { Install-Module PSScriptAnalyzer -Force -Scope CurrentUser }
+          $findings = Invoke-ScriptAnalyzer -Path scripts/aegis.ps1 -Severity Error
+          if ($findings) { $findings | Format-Table -AutoSize; exit 1 }
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.32"
+      - name: Backend unit tests (no services needed)
+        working-directory: backend
+        run: |
+          uv sync --frozen --extra ml
+          uv run pytest -q tests/unit
+
+  dependencies:
+    name: Dependency vulnerabilities (Trivy on lockfiles)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: trivy fs (backend/uv.lock, frontend/pnpm-lock.yaml, demo requirements)
+        run: |
+          docker run --rm -v "$PWD:/src:ro" aquasec/trivy:0.69.3 fs --quiet --exit-code 1 \
+            --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln /src
+      - name: Dependency review (pull requests only)
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
 
   frontend:
     name: Frontend (types, lint, tests, build)
@@ -109,22 +171,28 @@ jobs:
       - run: pnpm build
 
   images:
-    name: Container images build
+    name: Container images (build, Trivy scan)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     needs: [backend, frontend]
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - { name: backend, context: backend }
+          - { name: web, context: frontend }
+          - { name: meridian, context: demo/meridian }
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - name: Build backend image
+      - name: Build ${{ matrix.image.name }}
         uses: docker/build-push-action@v6
         with:
-          context: backend
+          context: ${{ matrix.image.context }}
           push: false
-          tags: aegis/backend:ci
-      - name: Build web image
-        uses: docker/build-push-action@v6
-        with:
-          context: frontend
-          push: false
-          tags: aegis/web:ci
+          load: true
+          tags: aegis/${{ matrix.image.name }}:ci
+      - name: Trivy (HIGH/CRITICAL with a published fix fail the build)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.3 image --quiet \
+            --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln aegis/${{ matrix.image.name }}:ci

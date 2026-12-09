@@ -77,7 +77,8 @@ spec:
   selector: {{- include "aegis.selector" (dict "root" . "component" "warden") | nindent 4 }}
   ports: [{ name: http, port: 8100, targetPort: http }]
 ---
-# Only the API and the worker may call Warden (its bearer token is also required).
+# Only the API and the worker may call Warden (its bearer token is also required). Egress is limited to DNS,
+# Postgres (audit log), OPA and the Kubernetes API server; Warden cannot reach anything else.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -86,9 +87,28 @@ metadata:
 spec:
   podSelector:
     matchLabels: {{- include "aegis.selector" (dict "root" . "component" "warden") | nindent 6 }}
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - podSelector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: api } }
         - podSelector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: worker } }
       ports: [{ port: 8100 }]
+  egress:
+    - ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    {{- if .Values.bundled.enabled }}
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: postgres } }
+      ports: [{ port: 5432 }]
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: opa } }
+      ports: [{ port: 8181 }]
+    {{- else }}
+    # External Postgres and OPA: their addresses are not known to the chart; restrict by port.
+    - ports: [{ port: 5432 }, { port: 8181 }]
+    {{- end }}
+    {{- if eq .Values.warden.executor "kubernetes" }}
+    # The API server is not a pod; it is reached on its service port (443) or the node port (6443).
+    - to:
+        - ipBlock: { cidr: {{ .Values.warden.apiServerCidr | quote }} }
+      ports: [{ port: 443 }, { port: 6443 }]
+    {{- end }}
