@@ -189,6 +189,7 @@ decisions. Approve or reject them in the Approvals page; then `aegis demo reset`
 | 2026-12-09 20:22 | Backend unit + integration, `uv run pytest` (Postgres + Redis + OPA) | **247 passed** (36 s) |
 | 2026-12-09 20:22 | ruff check, ruff format, mypy --strict on `src` (120 files) | Clean |
 | 2026-12-09 20:22 | Frontend: typecheck, ESLint, Vitest (13 files, 48 tests) | Passed |
+| 2026-12-09 20:26 | Release ZIP (`git archive` of HEAD) from a fresh extraction: backend `uv sync --frozen --extra ml` + pytest, frontend `pnpm install --frozen-lockfile` + typecheck + lint + Vitest + build, `helm lint` | 247 passed · 48 passed, build OK · chart OK. No `.env`, caches, venvs or `node_modules` in the archive |
 | 2026-12-09 20:13 | `aegis prove` (8 scenarios, heuristic provider) | Report in docs/evaluation/proving-ground.md |
 | 2026-12-09 20:21 | helm lint, helm template (2 value sets), `validate_manifests.py` (54 documents) | Passed; validator rejects 3/3 deliberately broken manifests |
 | 2026-12-09 20:19 | Proving Ground page, nginx build, Playwright 1440 + 390 px | No console errors, 0 px overflow |
@@ -230,8 +231,8 @@ decisions. Approve or reject them in the Approvals page; then `aegis demo reset`
 
 ## Next tasks (in order)
 
-1. Phase 15: README rewrite (it still says "not yet runnable"), architecture/setup/deployment docs accuracy pass,
-   final ZIP.
+1. Done 2026-12-09 20:26: README rewritten, docs accuracy pass, release ZIP built with
+   `git archive --format=zip --prefix=aegis/ -o dist/aegis-<commit>.zip HEAD` (dist/ is git-ignored).
 2. After a human decides INC-0024/0025: `aegis demo reset`, rerun `scripts/e2e/live-demo.mjs` (expect 27/27).
 3. With a Gemini key in the environment: rerun one live incident and `aegis prove`; compare with the heuristic
    batch. With a machine that runs kind: `deploy/kind/up.sh && deploy/kind/smoke.sh`.
