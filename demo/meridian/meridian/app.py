@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 from contextlib import asynccontextmanager, suppress
+from dataclasses import fields
 from typing import Any
 
 import httpx
@@ -333,9 +334,15 @@ async def set_faults(patch: FaultPatch, authorization: str | None = Header(defau
 
 @app.post("/admin/restart", include_in_schema=False)
 async def soft_restart(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    """Compose-mode equivalent of a pod restart: drops leaked resources (process-held state)."""
+    """Compose-mode equivalent of a pod restart: a new process loses everything held in memory, so leaked
+    connections and memory are released and runtime-injected faults (transient process state) are gone.
+    Faults configured through the environment model a defect in the deployed build and survive a restart,
+    just as they would in Kubernetes; only a rollback or a new deployment removes those."""
     if not ADMIN_TOKEN or not authorization or not hmac.compare_digest(authorization, f"Bearer {ADMIN_TOKEN}"):
         raise HTTPException(status_code=404)
+    env = load_faults_from_env()
+    for f in fields(FaultState):
+        setattr(faults, f.name, getattr(env, f.name))
     for c in res.leaked:
         with suppress(Exception):
             await res.pool.release(c)
