@@ -1,0 +1,48 @@
+# OpenTelemetry Collector: receives OTLP traces, forwards them to Jaeger, and derives
+# RED metrics (spanmetrics) and the service dependency graph (servicegraph) for Prometheus.
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 200
+  batch: {}
+
+connectors:
+  spanmetrics:
+    histogram:
+      explicit:
+        buckets: [5ms, 10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2.5s, 5s]
+    dimensions:
+      - name: http.response.status_code
+    exemplars:
+      enabled: true
+  servicegraph:
+    latency_histogram_buckets: [10ms, 50ms, 100ms, 500ms, 1s, 5s]
+    store:
+      ttl: 5s
+      max_items: 1000
+
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls: { insecure: true }
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    resource_to_telemetry_conversion: { enabled: true }
+
+service:
+  telemetry:
+    logs: { level: warn }
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/jaeger, spanmetrics, servicegraph]
+    metrics:
+      receivers: [spanmetrics, servicegraph]
+      exporters: [prometheus]

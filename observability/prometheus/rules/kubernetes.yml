@@ -1,0 +1,21 @@
+# Kubernetes alerts (evaluated only where kube-state-metrics exists, i.e. the kind cluster).
+groups:
+  - name: kubernetes.workloads
+    rules:
+      - alert: KubePodCrashLooping
+        expr: max by (namespace, pod, container) (kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"}) == 1
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) is in CrashLoopBackOff"
+      - alert: KubePodOOMKilled
+        expr: increase(kube_pod_container_status_restarts_total[5m]) > 0 and on (namespace, pod, container) kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} was OOMKilled"
+      - alert: KubeDeploymentReplicasMismatch
+        expr: kube_deployment_spec_replicas != kube_deployment_status_replicas_available
+        for: 3m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.deployment }} has unavailable replicas"

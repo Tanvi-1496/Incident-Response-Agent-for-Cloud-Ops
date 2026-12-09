@@ -1,0 +1,93 @@
+# RED (rate, errors, duration) and USE (utilisation, saturation, errors) recording rules,
+# plus alerting rules. Recording rules give AEGIS stable, cheap series to query.
+groups:
+  - name: meridian.red
+    interval: 10s
+    rules:
+      - record: service:http_requests:rate1m
+        expr: sum by (namespace, service) (rate(http_server_requests_total[1m]))
+      - record: service:http_errors:rate1m
+        expr: sum by (namespace, service) (rate(http_server_requests_total{code=~"5.."}[1m]))
+      - record: service:http_errors:ratio_rate1m
+        expr: service:http_errors:rate1m / clamp_min(service:http_requests:rate1m, 1e-9)
+      - record: service:http_errors:ratio_rate5m
+        expr: |
+          sum by (namespace, service) (rate(http_server_requests_total{code=~"5.."}[5m]))
+          / clamp_min(sum by (namespace, service) (rate(http_server_requests_total[5m])), 1e-9)
+      - record: service:http_latency_p95:1m
+        expr: histogram_quantile(0.95, sum by (namespace, service, le) (rate(http_server_request_duration_seconds_bucket[1m])))
+      - record: service:http_latency_p50:1m
+        expr: histogram_quantile(0.50, sum by (namespace, service, le) (rate(http_server_request_duration_seconds_bucket[1m])))
+
+  - name: meridian.use
+    interval: 10s
+    rules:
+      - record: service:cpu_usage:rate1m
+        expr: sum by (namespace, service) (rate(process_cpu_seconds_total{job="meridian"}[1m]))
+      - record: service:memory_rss:bytes
+        expr: sum by (namespace, service) (process_resident_memory_bytes{job="meridian"})
+      - record: service:db_pool:utilisation
+        expr: max by (namespace, service) (meridian_db_pool_in_use / clamp_min(meridian_db_pool_size, 1))
+      - record: service:upstream_errors:rate1m
+        expr: sum by (namespace, service, peer) (rate(http_client_errors_total[1m]))
+
+  - name: meridian.alerts
+    rules:
+      - alert: HighErrorRate
+        expr: service:http_errors:ratio_rate1m > 0.05 and service:http_requests:rate1m > 0.2
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }}: 5xx error ratio {{ $value | humanizePercentage }}"
+          description: "More than 5% of requests to {{ $labels.service }} are failing with 5xx."
+      - alert: HighLatencyP95
+        expr: service:http_latency_p95:1m > 0.75
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }}: p95 latency {{ $value | humanizeDuration }}"
+      - alert: DatabasePoolSaturated
+        expr: service:db_pool:utilisation >= 0.9
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }}: database connection pool {{ $value | humanizePercentage }} in use"
+      - alert: HighCPU
+        expr: service:cpu_usage:rate1m > 0.7
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }}: CPU {{ $value | humanize }} cores"
+      - alert: MemoryGrowth
+        expr: deriv(service:memory_rss:bytes[5m]) > 500000 and service:memory_rss:bytes > 150e6
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }}: resident memory growing ({{ $value | humanize1024 }}B/s)"
+      - alert: UpstreamErrors
+        expr: service:upstream_errors:rate1m > 0.5
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} → {{ $labels.peer }}: dependency calls failing"
+      - alert: ServiceDown
+        expr: up{job="meridian"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }}: scrape target down"
+
+  - name: meridian.slo
+    rules:
+      # Availability SLO 99.5% on the gateway. Multi-window burn-rate alert (Google SRE Workbook, ch. 5),
+      # with windows shortened for a demo environment where incidents last minutes, not hours.
+      - record: slo:gateway_availability:error_budget
+        expr: vector(0.005)
+      - alert: SLOFastBurn
+        expr: |
+          service:http_errors:ratio_rate5m{service="gateway"} > (14.4 * 0.005)
+          and service:http_errors:ratio_rate1m{service="gateway"} > (14.4 * 0.005)
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "Checkout availability SLO burning fast (14.4x budget)"

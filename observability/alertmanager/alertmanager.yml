@@ -1,0 +1,23 @@
+# Alertmanager → AEGIS. The shared secret is read from a file mounted from the environment,
+# never written into this file.
+route:
+  receiver: aegis
+  group_by: ["alertname", "service", "namespace"]
+  group_wait: 10s
+  group_interval: 30s
+  repeat_interval: 1h
+
+receivers:
+  - name: aegis
+    webhook_configs:
+      - url: http://api:8000/api/v1/alerts/alertmanager
+        send_resolved: true
+        max_alerts: 100
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /etc/alertmanager/secrets/webhook-secret
+
+inhibit_rules:
+  - source_matchers: [alertname = SLOFastBurn]
+    target_matchers: [alertname = HighErrorRate, service = gateway]
