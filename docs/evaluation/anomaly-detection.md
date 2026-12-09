@@ -65,6 +65,18 @@ NAB delays are blank because NAB labels windows, not onsets.
 - **This is not the official NAB score.** Scoring is event-level: an alarm event overlapping a labelled window is a true positive, and any other alarm event is a false positive. Alarms within 10 points of each other are merged into one event. The official NAB score instead weights early detection with a sigmoid.
 - **Where to improve:** per-signal thresholds, learned from each service's own history.
 
-## Full NAB benchmark (24 series)
+## Full NAB benchmark (24 series, 137 k points, 49 labelled windows)
 
-See the "Full run" section below. The run is resumable, so it never blocks development.
+The full run completed in **85 s wall time** inside the 15-minute budget. Before series-major caching and fast STL, the same run did not finish in more than 23 CPU-minutes and was stopped.
+
+| Detector | Precision | Recall | F1 | False alarms / 1k pts |
+|---|---|---|---|---|
+| robust_z | 0.067 | 0.673 | 0.122 | 13.23 |
+| ewma | 0.140 | 0.429 | 0.211 | 1.47 |
+| changepoint | 0.100 | 0.571 | 0.170 | 3.87 |
+| stl | 0.096 | 0.735 | 0.169 | 7.72 |
+| drift | 0.118 | 0.633 | 0.199 | 3.92 |
+| isolation_forest | 0.102 | 0.816 | 0.181 | 8.22 |
+| **ensemble** | 0.134 | 0.490 | 0.210 | 2.64 |
+
+This confirms the subset's picture. The ensemble, EWMA and drift lead on F1 at about 0.2. Recall-heavy detectors (Isolation Forest, STL, robust z) pay for their recall with 8–13 false alarms per 1k points.

@@ -1,94 +1,120 @@
-# AEGIS — Progress Tracker
+# AEGIS — Progress Tracker and Handover
 
-_Last updated: 2026-12-09_
+_Last updated: 2026-12-09. This file is the single source of truth for where development stands; a new session should
+be able to continue from it alone._
+
+Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit tests pass) · **Integration-tested**
+(tests against real Postgres/Redis pass) · **Demonstrated** (verified on the live Compose stack) · **Blocked**.
 
 ## Phase status
 
 | Phase | Title | Status |
 |---|---|---|
-| 0 | Product discovery and research | ✅ Complete |
-| 1 | Final architecture and technology selection | ✅ Complete |
-| 2 | UI/UX design system and frontend foundation | ✅ Complete (pages are wired to the APIs in Phase 11) |
-| 3 | Backend architecture and database | ✅ Complete |
-| 4 | Observability infrastructure + Meridian demo app | ✅ Complete |
-| 5 | Incident ingestion and classification | ✅ Complete |
-| 6 | AI agent orchestration | ✅ Complete |
-| 7 | RAG and operational knowledge | ✅ Complete |
-| 8 | ML-based anomaly detection (Sentinel) | ⏭️ Next |
-| 9 | Root cause analysis + Hypothesis Tribunal | 🟡 Partly done: RCA and the Tribunal are complete; topology and cross-service grouping remain |
-| 10 | Remediation engine and safety (Warden) | ⬜ Not started |
-| 11 | Real-time frontend integration | ⬜ Not started |
-| 12 | Testing and benchmarking (Proving Ground) | 🟡 Partly done: a seeded scenario generator exists; scenarios, CLI and benchmarks remain |
-| 13 | Docker and Kubernetes deployment | 🟡 Partly done: images and the Compose stack are done; Helm and kind remain |
-| 14 | CI/CD and MLOps | ⬜ Not started |
-| 15 | Final optimisation and documentation | ⬜ Not started |
+| 0–1 | Discovery, architecture, ADRs | ✅ Complete |
+| 2 | Design system + frontend foundation | ✅ Foundation complete (tokens, components, shell, API/SSE clients, login, gallery). Feature pages are Phase 11. |
+| 3 | Backend, database, auth, audit | ✅ Integration-tested |
+| 4 | Observability stack + Meridian demo app | ✅ Demonstrated |
+| 5 | Alert ingestion, dedup, lifecycle | ✅ Demonstrated |
+| 6 | LangGraph orchestration + agents (triage, 3 specialists, RCA) | ✅ Demonstrated |
+| 7 | RAG knowledge + validated memory | ✅ Demonstrated |
+| 8 | Sentinel anomaly detection + MLflow | ✅ Integration-tested, demonstrated live (one false alarm found and fixed) |
+| 9 | RCA + Hypothesis Tribunal | 🟡 Tribunal, Evidence Ledger, correlation done. **Remaining:** topology/blast radius, cross-service incident grouping, Change Intelligence API |
+| 10 | Remediation engine (Warden) | ⏭️ **Next.** Nothing implemented yet (`aegis warden` CLI entry points at a module that does not exist) |
+| 11 | Frontend pages on real APIs | ⬜ |
+| 12 | Proving Ground scenarios + benchmarks | 🟡 Seeded fixture generator exists; scenario catalogue/runner/report remain |
+| 13 | Docker/K8s/Helm | 🟡 Images + Compose done; Helm/kind remain |
+| 14 | CI/CD | ⬜ |
+| 15 | Docs, portfolio material, final zip | ⬜ |
 
-## What works today (verified)
+## Completed work by phase (what, where, verified how)
 
-- **Alert to incident:** Alertmanager → signed webhook → incident, with dedup and the table-driven lifecycle. This was verified live against the Compose stack (`docs/observability.md`).
-- **Investigation graph:** LangGraph runs load_context → triage → three parallel specialists → correlation → RCA → Hypothesis Tribunal → knowledge → conclude. It uses Postgres checkpoints, per-node timeouts and retries, and a Redis-locked job worker.
-- **Live investigation:** verified on real Prometheus, Loki and Jaeger data.
-  - Inventory DB-pool leak (INC-0003): concluded `root_cause_identified`, pool exhaustion at 79%, with CPU saturation refuted.
-  - The incident had been mitigated inside the window. The worst-segment rule added in this phase is what lets AEGIS still conclude.
-- **LLM router:** Gemini (default), Claude, OpenAI and Ollama adapters. Schema validation, one repair retry, a fallback chain ending in a deterministic heuristic reasoner, per-incident token budgets and usage accounting.
-  - With no API key, everything runs on the heuristic path, labelled as such.
-- **Evidence Ledger:** every query is allowlisted, stored with its window and a SHA-256 digest, and replayable. Derived (test) and knowledge evidence cite or pin their sources.
-- **Knowledge (Phase 7):** a 14-document corpus. Hybrid dense + BM25 retrieval with RRF, Qdrant or in-process store, citations to a section, an ingest CLI, and retrieval evaluation.
-  - Validated memory of human-confirmed root causes, with recall of similar incidents.
-  - Measured results: `docs/evaluation/retrieval.md`.
+### Phase 6 — investigation graph
+* Graph (`backend/src/aegis/orchestration/graph.py`): load_context → triage → Send(infrastructure, logs, deployments) →
+  correlate → rca → tribunal → knowledge → conclude. Postgres checkpointer, per-node timeouts, retry policies.
+* Worker (`orchestration/worker.py`): Redis-stream jobs `investigate` and `memorise`, per-incident Redis lock.
+* LLM router (`llm/`): Gemini default (`gemini-3.8-flash` / `gemini-pro-latest`), Claude, OpenAI, Ollama, replay;
+  schema validation + one repair retry + fallback to deterministic heuristics; per-incident token budget; usage rows.
+* **Demonstrated:** inventory DB-pool leak (INC-0003) → `root_cause_identified`, pool exhaustion 79%, CPU refuted.
+* Fixes this phase: window dilution by recovery (worst 2-min segment test, 0/3000 noise false positives); symptom
+  hypotheses winning on restated signals; Loki zero-fill; Jaeger client-side error filter.
 
-## Tests passed
+### Phase 7 — knowledge (`backend/src/aegis/knowledge/`, `knowledge/`)
+* 14-doc corpus; section-aware chunks; bge-small (fastembed) or hashing fallback; in-process BM25; RRF; optional
+  cross-encoder rerank (off by default — measured +0.46 s/query, no recall gain); Qdrant or in-memory store;
+  collections keyed by corpus digest. `aegis knowledge ingest`, `aegis eval retrieval`.
+* Validated memory: only human-confirmed root causes (`POST /incidents/{key}/feedback` verdict `confirm_root_cause`).
+* Knowledge node records `kb:retrieval` evidence, never changes confidence. **Demonstrated** live (Qdrant + bge).
+* Measured: `docs/evaluation/retrieval.md` (hybrid Recall@5 0.944, MRR 0.979 on 24 queries — optimistic, same author).
+* Bug found by tests: `operator_feedback.verdict` too short → migration `0002`.
+
+### Phase 8 — Sentinel (`backend/src/aegis/sentinel/`, `docs/sentinel.md`, ADR-0011)
+* Detectors (causal): robust z, EWMA, GLR change-point, STL (phase-median seasonal), drift, Isolation Forest;
+  online ensemble = 2-of-3 (robust z, EWMA, change-point), deseasonalised when a period is known; drift for pool/memory.
+* Service: discovers services from Prometheus, raises `Anomalous*` alerts through `ingest_alert` (dedup, incident,
+  investigation job). **Sustained faults stay open:** once open, judged against the baseline frozen before onset.
+* Benchmark (the NAB bottleneck — resolved): series-major order + STL cache + fast STL + JSONL checkpoint keyed by
+  detector code hash + 15-min budget + partial marking + progress logs.
+  - Synthetic + 9-series NAB subset: **58 s**. Full 24-series NAB: **85 s** (previously > 23 CPU-min, never finished).
+  - STL parity robust vs fast: 98.0% point agreement, equal recall, 6.6× faster.
+  - Results: `docs/evaluation/anomaly-detection.md`. Honest headline: ensemble F1 0.74 synthetic, **0.21 on NAB**.
+* MLflow: official `ghcr.io/mlflow/mlflow:v3.18.1`, job execution disabled (1.8 GB → ~365 MB). Runs logged.
+* **Demonstrated:** live Sentinel watched 6 Meridian services; produced one false alarm (INC-0004, quantised pool
+  step + drop flagged as drift up) → fixed (direction-aware floor, per-signal pool floor 0.25) + regression test.
+  _The running `aegis-sentinel-1` container still has the pre-fix image until the next rebuild._
+
+## Tests (all actually run)
 
 | Date | Suite | Result |
 |---|---|---|
-| 2026-12-09 | Backend unit + integration (`uv run pytest`, Postgres + Redis) | 119 passed |
-| 2026-12-09 | ruff check, ruff format --check, mypy --strict (82 source files) | Clean |
-| 2026-12-09 | Retrieval eval, fastembed + Qdrant (24 queries) | hybrid: Recall@5 0.944, MRR 0.979, nDCG@5 0.908 |
-| 2026-12-09 | Noise false-positive check for the worst-segment rule (3000 seeded series) | 0 false positives |
+| 2026-12-09 | Backend unit + integration, `uv run pytest` (Postgres + Redis) | **140 passed** |
+| 2026-12-09 | ruff check, ruff format, mypy --strict (87 files) | Clean |
+| 2026-12-09 | Frontend (Phase 2): Vitest — 3 test files | Passed at Phase 2 commit; not re-run since (no frontend changes) |
+| 2026-12-09 | `aegis eval retrieval` (Qdrant + bge) | See docs/evaluation/retrieval.md |
+| 2026-12-09 | `aegis eval anomaly --nab`, `--full-nab`, `--stl-parity` | Complete; see docs/evaluation/anomaly-detection.md |
 
-## Verification log
+## Known issues / limitations
 
-| Date | Check | Result |
-|---|---|---|
-| 2026-12-09 | Blueprint Mermaid diagrams rendered with mermaid-cli 11 | Pass (one syntax error found and fixed) |
-| 2026-12-09 | Colour tokens against the WCAG 2.x contrast formula | Text tokens ≥ 4.5:1 on canvas/surface-1/2 |
-| 2026-12-09 | Alertmanager → AEGIS incident on the live stack | Pass (INC-0001) |
-| 2026-12-09 | Live investigation of an injected `db_pool_leak` | Pass after two fixes (see Known issues, resolved) |
-| 2026-12-09 | Qdrant collection created and queried by `aegis eval retrieval` | Pass |
+* Cross-service alerts open separate incidents (gateway vs orders) — Phase 9 grouping.
+* An escalated incident can absorb unrelated alerts on the same fingerprint within the 30-min dedup window.
+* Retrieval and synthetic-anomaly numbers are optimistic (author-labelled / used during development).
+* Sentinel is weak on real NAB data; Prometheus rules remain the primary alert source.
+* fastembed model download fails inside containers behind a TLS-intercepting proxy → hashing fallback (logged);
+  pre-seed the `models` volume (docs/knowledge.md).
 
-## Known issues
+## How to resume development (handover)
 
-- **Cross-service alerts open separate incidents.** For example, gateway alerts open their own incident while the orders fault is the cause. Grouping is planned in Phase 9.
-- **Dedup window.** An escalated incident can absorb unrelated new alerts on the same fingerprint within the 30-minute dedup window.
-- **Retrieval numbers are optimistic.** The same author wrote the corpus and labelled the queries.
+* **Run tests:** `cd backend; uv run pytest` (integration tests need `AEGIS_TEST_DATABASE_URL` and
+  `AEGIS_TEST_REDIS_URL`, e.g. compose postgres with a database `aegis_test` and Redis db 15).
+* **Lint/type:** `uv run ruff check src tests; uv run ruff format src tests; uv run mypy src`.
+* **Stack:** `scripts/aegis.ps1` (Windows) / `scripts/aegis.sh`; Compose profiles `obs`, `demo`, `ml`.
+* **Fault injection (Meridian):** `POST http://<service>:8080/admin/faults` from inside the Compose network with
+  `Authorization: Bearer $MERIDIAN_ADMIN_TOKEN` (dev default `dev-only-meridian-admin-token`), body e.g.
+  `{"db_pool_leak": 0.05}`; `{"reset": true}` clears; `POST /admin/restart` is the Compose-mode "pod restart"
+  (drops leaked connections/memory). Fields: error_rate, error_message, latency_ms, cpu_burn,
+  memory_leak_mb_per_min, db_pool_leak.
+* **Conventions:** British spelling; every telemetry query goes through the allowlisted catalogue
+  (`telemetry/catalogue.py`); every important claim cites evidence keys; LLM output is schema-validated and never
+  executed; commits are small and authored as `Tanvi-1496`.
 
-### Resolved in Phase 6–7
+## Next tasks (in order)
 
-- **Mitigated faults were diluted.** A mitigated fault was diluted by its recovery in the current-window mean. The worst sustained 2-minute segment is now also tested against the baseline.
-- **Symptom hypotheses overtook mechanisms.** "Latency regression" could overtake pool exhaustion on generic signals such as a `timeout` log line. Restated signals are now non-diagnostic.
-- **Confirming a root cause failed.** `operator_feedback.verdict` was `varchar(16)`, too short for `confirm_root_cause`, so confirming a root cause failed. Migration `0002` widens it. An integration test found this.
+1. **Phase 10 — Warden + remediation (critical path for the end-to-end demo).**
+   * `aegis.warden`: separate FastAPI service; action catalogue (`collect_diagnostics` LOW, `rollout_restart` and
+     `scale_replicas` MEDIUM, `rollback_deployment` HIGH, anything else CRITICAL/blocked); strict param schemas,
+     namespace allowlist; executors: `compose` (Meridian admin API — clearly labelled local simulation) and
+     `kubernetes` (scoped ServiceAccount); dry-run; timeouts; rollback records; audit.
+   * Policy: OPA Rego in `policies/` with `opa test`, plus an in-process fallback with identical rules.
+   * Remediation Planning agent (LLM proposes from runbook-allowlisted actions; deterministic validation),
+     Remediation Confidence Index (evidence, risk, verification, history — with explanation), Pre-flight Simulator,
+     approval API (digest-bound, TTL), LangGraph interrupt/resume, post-execution recovery verification by
+     re-querying the same evidence templates, resolve, Reporting agent (summary + postmortem markdown).
+2. Phase 9 remainder: topology graph from traces + blast radius; cross-service grouping; Change Intelligence API;
+   evidence replay endpoint; agent decision-graph API.
+3. Phase 11: frontend pages on real APIs, Investigation Workspace first; Playwright E2E of the full demo.
+4. Phase 12: Proving Ground scenarios (≥10) + runner + report; Phase 13 Helm/kind; Phase 14 CI; Phase 15 docs/zip.
 
-## Decisions confirmed by the owner (2026-12-09)
+## Decisions confirmed by the owner
 
-1. **LLM provider:** Gemini by default. The design stays provider-agnostic.
-2. **Licence:** MIT.
-3. **Commit identity:** `Tanvi-1496` with the GitHub noreply address. History is not rewritten.
-4. **Environment:** modular and laptop-friendly, using Compose profiles (`lite` / `demo` / `full`).
-5. **Build mode:** autonomous. AEGIS asks only for credentials, personal authorisation or irreversible decisions.
-
-## Technical decisions taken autonomously
-
-See `docs/adr/`. The decisions taken in Phases 4–7:
-- Grafana Alloy rather than Promtail (ADR-0005).
-- Deterministic correlation (ADR-0007).
-- In-process BM25 with RRF, and reranking off by default after measurement (ADR-0008 amendment).
-- Knowledge never moves a hypothesis's confidence.
-
-## Next tasks
-
-1. **Phase 8: Sentinel anomaly detection.**
-   - Methods: robust z/EWMA baselines, seasonal decomposition, change-point detection and Isolation Forest.
-   - Experiment tracking in MLflow.
-   - Detections become alerts.
-2. **Phase 9 (remaining):** a topology graph, cross-service incident grouping, and Change Intelligence watchers. Expose evidence replay through the API.
-3. **Phase 10: Warden.** An allowlisted action catalogue, OPA policies, pre-flight checks and dry-run, approvals through a LangGraph interrupt, execution with verification and rollback, and audit.
+Gemini default (provider-agnostic) · MIT licence · commits as `Tanvi-1496` (history not rewritten) · laptop-friendly
+modular environment · autonomous build mode (ask only for credentials, personal authorisation, irreversible actions).
+Technical decisions taken autonomously are recorded in `docs/adr/` (0001–0011).
