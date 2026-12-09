@@ -89,6 +89,7 @@ class Settings(BaseSettings):
     budget_tokens_sev3: int = 60_000
     budget_tokens_sev4: int = 30_000
     investigation_timeout_s: int = 600
+    baseline_minutes: int = 30  # pre-incident window used as the baseline for every comparison
     confidence_threshold: float = 0.6
     max_evidence_rounds: int = 2
 

@@ -1,0 +1,163 @@
+"""End-to-end investigation on deterministic fixture telemetry (no LLM key, no observability stack)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from aegis.core.config import get_settings
+from aegis.db.models import AgentRun, Change, EvidenceItem, Hypothesis, Incident, IncidentEvent, LLMCall
+from aegis.db.session import session_scope
+from aegis.orchestration.worker import Investigator
+from aegis.proving.synth import ScenarioSpec, absolute_changes, write_fixtures
+from aegis.security.webhook import sign
+from aegis.telemetry.evidence import replay_evidence
+from tests.integration.helpers import client
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def fixtures_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    monkeypatch.setenv("AEGIS_TELEMETRY_BACKEND", "fixture")
+    monkeypatch.setenv("AEGIS_TELEMETRY_FIXTURE_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    yield tmp_path
+    get_settings.cache_clear()
+
+
+async def _alert(alertname: str, service: str, severity: str, starts: datetime) -> None:
+    body = json.dumps(
+        {
+            "status": "firing",
+            "alerts": [
+                {
+                    "status": "firing",
+                    "labels": {
+                        "alertname": alertname,
+                        "service": service,
+                        "namespace": "meridian",
+                        "severity": severity,
+                    },
+                    "annotations": {"summary": f"{service} {alertname}"},
+                    "startsAt": starts.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            ],
+        }
+    ).encode()
+    async with client() as c:
+        r = await c.post(
+            "/api/v1/alerts/alertmanager",
+            content=body,
+            headers={"Content-Type": "application/json", "X-Aegis-Signature": sign(body)},
+        )
+        assert r.status_code in (200, 202), r.text
+
+
+async def _scenario(spec: ScenarioSpec, root: Path) -> datetime:
+    now = datetime.now(UTC)
+    changes = write_fixtures(spec, root)
+    async with session_scope() as db:
+        for c in absolute_changes(changes, now):
+            db.add(
+                Change(
+                    ts=c["ts"],
+                    kind=c["kind"],
+                    namespace="meridian",
+                    target=c["target"],
+                    revision=c["revision"],
+                    summary=c["summary"],
+                    source=c["source"],
+                    dedup_key=f"{c['target']}:{c['revision']}",
+                )
+            )
+    # Alerts fire one minute after the fault starts; AEGIS anchors its window one minute before the alert.
+    return now - timedelta(minutes=spec.onset_min_before_end - 1)
+
+
+async def test_bad_deploy_is_identified_with_cited_evidence(db: None, fixtures_dir: Path) -> None:
+    spec = ScenarioSpec(
+        name="bad-deploy",
+        origin="orders",
+        callers=("gateway",),
+        fault="deployment_regression",
+        new_version="1.9.0",
+        error_message='psycopg.errors.UndefinedColumn: column "discount_code" does not exist',
+    )
+    starts = await _scenario(spec, fixtures_dir)
+    await _alert("HighErrorRate", "orders", "critical", starts)
+
+    result = await Investigator().investigate("INC-0001")
+
+    assert result["conclusion"]["outcome"] == "root_cause_identified", result.get("degraded")
+    async with session_scope() as db:
+        inc = (await db.execute(select(Incident).where(Incident.key == "INC-0001"))).scalar_one()
+        assert inc.status == "root_cause_identified" and inc.fault_class == "deployment_regression"
+        top = await db.get(Hypothesis, inc.root_cause_hypothesis_id)
+        assert top is not None and top.component == "orders" and top.relation == "supported_cause"
+        keys = set((await db.execute(select(EvidenceItem.key))).scalars())
+        assert top.supporting and set(top.supporting) <= keys
+        hyps = (await db.execute(select(Hypothesis).where(Hypothesis.incident_id == inc.id))).scalars().all()
+        assert len(hyps) >= 2, "alternatives must be kept for verification"
+        runs = {r.agent: r.status for r in (await db.execute(select(AgentRun))).scalars()}
+        assert runs == {
+            a: "succeeded"
+            for a in ("triage", "infrastructure", "logs", "deployments", "correlation", "rca", "verification")
+        }
+        providers = set((await db.execute(select(LLMCall.provider))).scalars())
+        assert providers == {"heuristic"}
+        kinds = [
+            e.kind for e in (await db.execute(select(IncidentEvent).order_by(IncidentEvent.id))).scalars()
+        ]
+        assert kinds.index("agent.triage") < kinds.index("agent.rca") < kinds.index("investigation_completed")
+        ev = (
+            await db.execute(
+                select(EvidenceItem).where(
+                    EvidenceItem.template == "build_info", EvidenceItem.params["service"].astext == "orders"
+                )
+            )
+        ).scalar_one()
+    replay = await replay_evidence(ev.key)
+    assert replay.match, (replay.summary_then, replay.summary_now)
+
+
+async def test_pool_exhaustion_without_deploy(db: None, fixtures_dir: Path) -> None:
+    spec = ScenarioSpec(
+        name="pool",
+        origin="orders",
+        fault="db_pool_exhaustion",
+        error_message="psycopg_pool.PoolTimeout: couldn't get a connection after 5.00 sec",
+    )
+    starts = await _scenario(spec, fixtures_dir)
+    await _alert("HighLatencyP95", "orders", "warning", starts)
+
+    await Investigator().investigate("INC-0001")
+    async with session_scope() as db:
+        hyps = (await db.execute(select(Hypothesis).order_by(Hypothesis.prior.desc()))).scalars().all()
+        assert hyps[0].fault_class == "db_pool_exhaustion"
+        deploy = [h for h in hyps if h.fault_class == "deployment_regression"]
+        assert all(h.contradicting for h in deploy)
+
+
+async def test_unreachable_telemetry_escalates_honestly(db: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AEGIS_TELEMETRY_BACKEND", "live")
+    monkeypatch.setenv("AEGIS_PROMETHEUS_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("AEGIS_LOKI_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("AEGIS_JAEGER_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("AEGIS_TELEMETRY_TIMEOUT_S", "1")
+    get_settings.cache_clear()
+    try:
+        await _alert("HighErrorRate", "orders", "critical", datetime.now(UTC) - timedelta(minutes=3))
+        result = await Investigator().investigate("INC-0001")
+    finally:
+        get_settings.cache_clear()
+    assert result["conclusion"]["outcome"] == "escalated"
+    assert any("returned no evidence" in n for n in result["degraded"])
+    async with session_scope() as db:
+        inc = (await db.execute(select(Incident).where(Incident.key == "INC-0001"))).scalar_one()
+        assert inc.status == "escalated"
