@@ -124,10 +124,23 @@ def series_stats(
             return x < lo
         return x > hi or x < lo
 
-    for i in range(len(pts) - 1):
-        if bad(pts[i][1]) and bad(pts[i + 1][1]):
-            onset = pts[i][0]
-            break
+    # The onset is where the degraded run that is still going at the anchor began. Taking the first bad
+    # pair instead picked up the tail of an earlier, already-reset fault in back-to-back runs (live,
+    # INC-0023: "onset 19:28:51" for a fault injected at 19:34:02, five minutes after the last one ended).
+    runs: list[tuple[float, float]] = []
+    i = 0
+    while i < len(pts):
+        if bad(pts[i][1]):
+            j = i
+            while j + 1 < len(pts) and bad(pts[j + 1][1]):
+                j += 1
+            if j > i:
+                runs.append((pts[i][0], pts[j][0]))
+            i = j + 1
+        else:
+            i += 1
+    if runs:
+        onset = next((a for a, b in runs if b >= anchor), runs[-1][0])
     out["onset"] = out["onset_ts"] = None
     shifted = (
         out["p_value"] < 0.01

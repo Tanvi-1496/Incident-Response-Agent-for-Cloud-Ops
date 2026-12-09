@@ -212,3 +212,20 @@ def test_quantised_pool_at_capacity_is_degraded_by_saturation() -> None:
         base + [[float(t), 0.6] for t in range(1800, 2400, 15)], 1800.0, "higher", "ratio", 0.99
     )
     assert healthy["verdict"] == "normal"
+
+
+def test_onset_is_the_run_still_going_at_the_anchor_not_an_earlier_faults_tail() -> None:
+    """Live INC-0023: a fault injected at 19:34:02 was reported with onset 19:28:51, the previous run's tail."""
+    anchor = 200 * 15.0
+    base = [[float(i * 15), 0.001] for i in range(180)]  # normal until anchor - 300 s
+    old_tail = [[float((180 + i) * 15), 0.4] for i in range(6)]  # previous fault, then reset
+    gap = [[float((186 + i) * 15), 0.001] for i in range(14)]  # normal right up to the anchor
+    new = [[float((200 + i) * 15), 0.35] for i in range(40)]
+    st = series_stats(base + old_tail + gap + new, anchor=anchor, worse_when="higher", unit="ratio")
+    assert st["verdict"] == "degraded"
+    assert st["onset_ts"] == anchor
+
+    # A single fault that began before the anchor and never stopped keeps its true, earlier onset.
+    continuous = base + [[float((180 + i) * 15), 0.4] for i in range(60)]
+    st = series_stats(continuous, anchor=anchor, worse_when="higher", unit="ratio")
+    assert st["onset_ts"] == 180 * 15.0
