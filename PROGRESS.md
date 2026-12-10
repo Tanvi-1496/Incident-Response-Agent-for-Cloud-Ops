@@ -1,6 +1,6 @@
 # AEGIS — Progress Tracker and Handover
 
-_Last updated: 2026-12-10 (final completion mission). This file is the single source of truth for where development stands; a new session should
+_Last updated: 2026-12-10 (final completion mandate: v1 features F7, F13, F15). This file is the single source of truth for where development stands; a new session should
 be able to continue from it alone._
 
 Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit tests pass) · **Integration-tested**
@@ -17,11 +17,11 @@ Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit 
 | 5 | Alert ingestion, dedup, lifecycle | ✅ Demonstrated |
 | 6 | LangGraph orchestration + agents (triage, 3 specialists, RCA) | ✅ Demonstrated |
 | 7 | RAG knowledge + validated memory | ✅ Demonstrated |
-| 8 | Sentinel anomaly detection + MLflow | ✅ Integration-tested, demonstrated live. Pool false alarms after restarts fixed by a routine-level check, measured by replay (orders 3 → 0). **MLflow registry promotion** with a gate, verified live (opt-in) |
+| 8 | Sentinel anomaly detection + MLflow | ✅ Integration-tested, demonstrated live. Pool false alarms after restarts fixed by a routine-level check, measured by replay (orders 4 → 0). **MLflow registry promotion** with a gate, verified live (opt-in). **SLO burn-rate early warnings** (F15), integration-tested, running live |
 | 9 | RCA + Hypothesis Tribunal | ✅ Tribunal, Evidence Ledger, correlation, replay, decision graph, topology + blast radius, **topology grouping demonstrated live** (INC-0022/23: 14 downstream alerts joined), topology-aware RCA folding, **Change Intelligence** (change log from build_info, CI webhook, AEGIS actions; **live deployment demo done** 20:19) |
-| 10 | Remediation engine (Warden) | ✅ **Demonstrated** end to end on Compose (INC-0012: detection → RCA → plan → pre-flight → approval → restart → verified → resolved → report) |
+| 10 | Remediation engine (Warden) | ✅ **Demonstrated** end to end on Compose (INC-0012: detection → RCA → plan → pre-flight → approval → restart → verified → resolved → report). **Runbook Compiler** (F13): typed runbook steps feed the planner |
 | 11 | Frontend pages on real APIs | ✅ **All 14 routes on real APIs**, browser-checked live at 1440 and 390 px: Command Center (+ change log), Live Incidents, Workspace, Approvals, Report, Agents, Topology, History, RCA Explorer, Metrics, Logs & traces, Knowledge, Analytics, Settings & Policies (system, policy, audit + chain verification, users), Proving Ground. Placeholder page removed. Re-checked 2026-12-09 21:40: 16 URLs × 2 widths, no console errors, 0 px overflow |
-| 12 | Proving Ground scenarios + benchmarks | ✅ 10-scenario catalogue (every concludable fault class; blueprint MVP ≥ 10), isolated runner (`aegis prove`), scoring vs alert-only baseline, `/proving` API and page, report in `docs/evaluation/proving-ground.md`. Integration-tested; page verified live |
+| 12 | Proving Ground scenarios + benchmarks | ✅ 10-scenario catalogue (every concludable fault class; blueprint MVP ≥ 10), isolated runner (`aegis prove`), scoring vs alert-only baseline, `/proving` API and page, report in `docs/evaluation/proving-ground.md`. Integration-tested; page verified live. **Postmortem-to-Regression** (F7, `aegis freeze`) integration-tested |
 | 13 | Docker/K8s/Helm | 🟡 Images + Compose demonstrated; clean `--no-cache` build of every image verified; Windows "pull access denied" fixed. Helm chart with namespace-scoped Warden RBAC, Warden ingress **and egress** NetworkPolicy, built-in **ValidatingAdmissionPolicy** (CEL; the blueprint's choice, no Kyverno needed), probes, limits; lints, renders, structural + admission-rule validation (CI job). **Not run on a cluster**: kind cannot start pods in this sandbox |
 | 14 | CI/CD | ✅/🟡 `ci.yml`: backend, policies, helm, compose, **windows**, dependencies (Trivy fs + dependency review), frontend, images (build + **Trivy** gate); `release.yml` (GHCR, tags only, never run); Dependabot. **Observed on GitHub** (public API): run 48407517451 for `75fe800`, 9/10 jobs passed; Compose job timed out and was replaced (see test log) |
 | 15 | Docs, portfolio material, final zip | ✅ README, deploy docs, Windows troubleshooting, this file; release ZIP verified from a fresh extraction |
@@ -218,12 +218,20 @@ design).
 | New registry test used `file://{path}`, invalid on Windows | GitHub Actions Windows job | `Path.as_uri()` |
 | `migrate` had no memory limit | Compose security pass (privileged, limits, ports, sockets) | 512 MB. Alloy's Docker-socket mount documented as a trade-off |
 | Kubernetes | kind v0.29 retried | still blocked: runc "can't get final child's PID from pipe" for every pod sandbox; cluster deleted, offline validation only |
-| Gemini | environment checked for a key (presence only) | none present: real-API verification still pending; mocked and loopback tests pass |
+| Gemini | environment checked for a key (presence only) | none present: real-API verification still pending; mocked and loopback tests pass. The owner will add a key through the environment's settings (never in chat) |
+| ACT-0021 (restart orders for INC-0027) | asked the owner directly, with evidence and the recommendation to reject | **owner chose to approve**. The approval window had expired, so pre-flight was re-run (ok) and the action approved as `approver` with the owner's decision as the reason; executed (Compose simulation) 08:18. Verification **inconclusive** (orders had no undisturbed history), so the action is `unverified` and INC-0027 is **escalated**; closing it needs the owner |
+| Blueprint v1 F7, Postmortem-to-Regression, missing | audit against the blueprint | `aegis freeze <incident>`: an incident whose root cause a person confirmed is frozen (relative times, redacted, later points dropped) into a Proving Ground scenario with its own fixtures; the runner replays them. Integration test freezes INC-0001 and replays it |
+| Blueprint v1 F15, SLO burn-rate forecaster, missing | audit | `aegis/slo/forecast.py`: multi-window burn rates (SRE Workbook), coverage-aware, remaining budget and exhaustion forecast; Sentinel raises `SLOBudgetBurn` once on a page/ticket burn and resolves it; `GET /api/v1/slo`; Command Center panel. Live: both SLOs evaluated on real Prometheus data, figures checked by hand against Prometheus (orders 17 % traffic-weighted errors over the stored 7 h, from yesterday's demo faults; 2 h+ windows "no data" because the stack was down overnight) |
+| Blueprint v1 F13, Runbook Compiler, missing | audit | `aegis/knowledge/runbook_compiler.py`: fenced `aegis-action` YAML in runbooks, checked against the catalogue, front matter, telemetry allowlist and the remediation policy (dry run, tier and approver role); the planner uses compiled steps first and cites them. 10 typed steps in 6 runbooks; `aegis knowledge compile`, `GET /api/v1/knowledge/runbooks/compiled`, Knowledge page tab. Retrieval re-measured: unchanged or slightly better |
 
 ## Tests (all actually run)
 
 | Date | Suite | Result |
 |---|---|---|
+| 2026-12-10 09:00 | Backend unit + integration (Postgres + Redis + OPA) | **312 passed** (63 s); ruff, format, mypy (126 files) clean |
+| 2026-12-10 09:00 | Frontend typecheck, ESLint, Vitest, build | 13 files, **51 passed**; build OK |
+| 2026-12-10 09:10 | Live stack after rebuilding the api and web images | `GET /api/v1/slo` and `/knowledge/runbooks/compiled` answer (8 runbooks compile); Playwright: SLO panel and Runbook steps tab render, no page errors; Sentinel cycles clean with the SLO scan, no false alarm after the restart |
+| 2026-12-10 08:55 | `aegis eval retrieval --in-memory` (fastembed) before/after the runbook blocks | hybrid MRR 0.979 → 1.000, Recall@5 0.944 → 0.958; no metric fell |
 | 2026-12-10 08:15 | Backend unit + integration (Postgres + Redis + OPA) | **274 passed** (56 s); ruff, format, mypy (121 files) clean |
 | 2026-12-10 07:25 | Frontend typecheck, ESLint, Vitest, build; `opa test`; helm lint + template + `validate_manifests.py`; actionlint; compose config | 50 passed, build OK; 6/6; 26 documents, 0 problems; clean; OK |
 | 2026-12-10 07:16 | `scripts/e2e/live-demo.mjs` run 1 | 23/27: detection, RCA, plan, approval in the UI, execution, audit, report, grouping, mobile all passed; verification inconclusive (no baseline after a cold start), so 3 dependent checks failed. Found the Alertmanager 401 bug on the way |
@@ -257,7 +265,9 @@ design).
   investigation so far used the deterministic heuristic provider, labelled as such in the UI, the LLM-call
   records and the Proving Ground report. The Gemini adapter is implemented and unit-tested against a fake
   client only (`test_llm_providers.py`).
-* **INC-0027 (orders) awaits a human decision.** Evidence says false alarm (see the mission table); the agent's attempt to reject ACT-0021 was blocked by the session's permission policy, so it was left for the owner. Recommended: reject ACT-0021, then resolve INC-0027.
+* **INC-0027 (orders) is escalated** after the owner-approved ACT-0021 executed with an inconclusive verification. Closing it (resolve as a false alarm, or keep open) is the owner's decision.
+* SLO budgets are computed over the covered part of the 30-day period; with only hours of Prometheus history the long windows (6 h, 1 d, 3 d) show "no data", so only page-level burns can be raised until a day of history exists.
+* The Runbook Compiler's steps act only on the root-cause component; runbooks cannot name other targets by design.
 * **Kubernetes not run on a cluster** (kind blocked here, retried 2026-12-10). `release.yml` never run.
 * Container OS security updates could not run in this sandbox (OS mirrors blocked); on GitHub they did, and the
   Trivy gate passed for all three images (no HIGH/CRITICAL with a published fix).
@@ -290,8 +300,9 @@ design).
 
 1. Done 2026-12-09 20:26: README rewritten, docs accuracy pass, release ZIP built with
    `git archive --format=zip --prefix=aegis/ -o dist/aegis-<commit>.zip HEAD` (dist/ is git-ignored).
-2. Done 2026-12-10: INC-0024/0025 decided on the evidence; E2E 27/27. **Owner action:** decide INC-0027 / ACT-0021 in Approvals (recommended: reject; false alarm).
-3. With a Gemini key in the environment: rerun one live incident and `aegis prove`; compare with the heuristic
+2. Done 2026-12-10: INC-0024/0025 decided on the evidence; E2E 27/27; ACT-0021 approved by the owner (executed, unverified). **Owner action:** decide how INC-0027 is closed.
+3. Done 2026-12-10: blueprint v1 features F7 (Postmortem-to-Regression), F13 (Runbook Compiler), F15 (SLO forecaster). Remaining "later" features (F16 chaos planner, F17 counterfactuals) are out of scope by the blueprint.
+4. With a Gemini key in the environment: rerun one live incident and `aegis prove`; compare with the heuristic
    batch. With a machine that runs kind: `deploy/kind/up.sh && deploy/kind/smoke.sh`.
 
 ## Decisions confirmed by the owner

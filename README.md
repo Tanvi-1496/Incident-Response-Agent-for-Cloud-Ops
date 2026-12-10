@@ -22,7 +22,7 @@ stack, so the whole loop runs on a laptop.
 | **Show the proof** | Every claim cites Evidence Ledger items (`EV-…`): the allowlisted query, its window and a digest of the result. Any item can be re-executed (replay) to check it still holds. |
 | **Try to be wrong** | The *Hypothesis Tribunal* runs deterministic falsification tests on every hypothesis before AEGIS concludes; it escalates to a human when the evidence is not conclusive. |
 | **Act within guard-rails** | LLMs only *propose* typed actions from a fixed catalogue. The isolated **Warden** validates them with OPA policy, pre-flights them, waits for human approval, executes with a timeout, verifies recovery against an undisturbed baseline and records everything. No LLM output is ever executed as a command. |
-| **Measure, don't assert** | The *Proving Ground* scores investigations against ground truth and an alert-only baseline; anomaly detection and retrieval have their own evaluations. Numbers in this repository were measured, with their limits stated. |
+| **Measure, don't assert** | The *Proving Ground* scores investigations against ground truth and an alert-only baseline, and a confirmed incident can be frozen into a regression scenario (`aegis freeze`); anomaly detection and retrieval have their own evaluations. Numbers in this repository were measured, with their limits stated. |
 
 ## Status
 
@@ -31,11 +31,11 @@ evidence: **[PROGRESS.md](PROGRESS.md)**.
 
 | | |
 |---|---|
-| **Works, demonstrated live** (Compose + Meridian) | Alert and Sentinel detection, dedup and topology grouping, multi-agent investigation, Evidence Ledger, Tribunal, RCA, Change Intelligence, remediation plan → OPA pre-flight → **human approval in the UI** → execution → recovery verification (escalates when it cannot prove recovery) → report → hash-chained audit. All 14 UI pages run on real APIs. |
+| **Works, demonstrated live** (Compose + Meridian) | Alert and Sentinel detection, dedup and topology grouping, multi-agent investigation, Evidence Ledger, Tribunal, RCA, Change Intelligence, SLO burn-rate early warnings, typed runbook steps (Runbook Compiler), remediation plan → OPA pre-flight → **human approval in the UI** → execution → recovery verification (escalates when it cannot prove recovery) → report → hash-chained audit. All 14 UI pages run on real APIs. |
 | **Uses the fallback** | Every investigation so far used the **deterministic heuristic reasoner**: no Gemini key was available. It is labelled per agent call, in reports, and in Settings ("gemini is not configured (no API key): heuristic is answering"). |
 | **Simulated** | Meridian (the demo system) and its faults; in Compose, Warden's "restart" calls Meridian's admin API. The UI shows **DEMO · SIMULATED WORKLOAD** on every page. |
 | **Needs credentials** | Gemini, Anthropic or OpenAI keys (`.env`); a Kubernetes cluster for the Kubernetes executor. |
-| **Tested** | GitHub Actions CI (see below); backend 274 tests (unit + Postgres/Redis/OPA integration), frontend 50, `opa test` 6, Helm lint/render/validation, clean image builds, a browser pass over every route at desktop and phone width. |
+| **Tested** | GitHub Actions CI (see below); backend 312 tests (unit + Postgres/Redis/OPA integration), frontend 51, `opa test` 6, Helm lint/render/validation, clean image builds, a browser pass over every route at desktop and phone width. |
 | **Not verified** | Gemini against the real API (adapter, timeout and retries tested against fakes and a loopback server only), the Helm chart on a cluster (kind cannot start pods in the development sandbox; commands in deploy/README.md). The scripted live E2E passed **27/27** on 2026-12-10 (fault → Sentinel → RCA → approval in the UI → simulated restart → verified → resolved → report). |
 
 ## Quick start (Windows PowerShell)
@@ -160,7 +160,8 @@ are most likely to change:
 | Progress, verification evidence, known issues, how to resume | [PROGRESS.md](PROGRESS.md) |
 | Remediation safety (catalogue, OPA, approvals, verification) | [docs/remediation.md](docs/remediation.md) |
 | Sentinel anomaly detection | [docs/sentinel.md](docs/sentinel.md), [evaluation](docs/evaluation/anomaly-detection.md) |
-| Knowledge / RAG and incident memory | [docs/knowledge.md](docs/knowledge.md), [evaluation](docs/evaluation/retrieval.md) |
+| SLO burn rates, error budget and exhaustion forecast | [docs/slo.md](docs/slo.md) |
+| Knowledge / RAG, incident memory, Runbook Compiler | [docs/knowledge.md](docs/knowledge.md), [evaluation](docs/evaluation/retrieval.md) |
 | Proving Ground | [docs/proving-ground.md](docs/proving-ground.md), [latest report](docs/evaluation/proving-ground.md) |
 | Observability stack and Meridian | [docs/observability.md](docs/observability.md) |
 | Deployment (Compose, Helm, kind) | [deploy/README.md](deploy/README.md) |
