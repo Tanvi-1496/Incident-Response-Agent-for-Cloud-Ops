@@ -3,7 +3,7 @@ uvicorn[standard]==0.38.0
 httpx==0.28.1
 asyncpg==0.30.0
 redis==6.4.0
-prometheus-client==0.23.1
+prometheus-client==0.26.0
 opentelemetry-sdk==1.46.1
 opentelemetry-exporter-otlp-proto-grpc==1.46.1
 opentelemetry-instrumentation-fastapi==0.67b1
