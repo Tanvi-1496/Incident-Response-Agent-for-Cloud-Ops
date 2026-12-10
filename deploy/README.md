@@ -72,5 +72,16 @@ and runs the Kubernetes executor inside the Warden pod: server-side dry run, a r
 
 **Status:** not yet run successfully. In the development sandbox the kind control plane could not start any pod
 (`runc create failed: can't get final child's PID from pipe`), a limitation of nested containers there, not of the
-chart. The Kubernetes executor itself is unit-tested against a fake AppsV1 API (`backend/tests/unit/test_kubernetes_executor.py`: server-side dry run, restart, scale and rollback, previous-revision rollback). Run
-`up.sh` then `smoke.sh` on a machine with Docker Desktop or native Docker to complete this check.
+chart. The Kubernetes executor itself is unit-tested against a fake AppsV1 API (`backend/tests/unit/test_kubernetes_executor.py`: server-side dry run, restart, scale and rollback, previous-revision rollback). Retried on
+2026-12-10 (kind v0.29.0, new sandbox kernel): the same error, 300+ times, for every control-plane pod sandbox; the
+cluster was deleted. Offline checks that did run: `helm lint`, `helm template` and `validate_manifests.py` (26
+documents, 0 problems). To complete this check on a machine with Docker Desktop (enable WSL 2) or native Docker:
+
+```bash
+docker compose --profile demo build api web gateway  # images aegis/backend:dev, aegis/web:dev, aegis/meridian:dev
+deploy/kind/up.sh
+deploy/kind/smoke.sh
+kind delete cluster --name aegis                    # afterwards
+```
+
+On Windows, run these from WSL 2 (the scripts are Bash) with Docker Desktop's WSL integration enabled.

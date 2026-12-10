@@ -115,6 +115,7 @@ services:
     image: aegis/backend:dev
     build: *backend-build
     command: ["sh", "-c", "aegis migrate && aegis bootstrap || true"]
+    mem_limit: 512m  # one-shot, but bounded like every other service
     environment: *aegis-env
     depends_on:
       postgres: { condition: service_healthy }

@@ -183,6 +183,9 @@ AEGIS_UI_URL=http://127.0.0.1:8080 AEGIS_DEMO_PASSWORD=… node scripts/e2e/live
   and never executed. Telemetry is queried only through an allowlisted, parameter-validated catalogue.
 * Actions: fixed catalogue, OPA policy, role-based approval bound to an action digest and a time window, dry run,
   timeout, rollback where possible, hash-chained audit log (`aegis verify-audit`).
+* Compose: no privileged containers; every service has a memory limit; every published port binds to 127.0.0.1.
+  One trade-off: Grafana Alloy (profile `obs`) mounts the Docker socket to discover container logs. `:ro` does not
+  limit the Docker API, so treat the `obs` profile as trusted local tooling; on Kubernetes the chart does not use it.
 
 ## Licence
 
