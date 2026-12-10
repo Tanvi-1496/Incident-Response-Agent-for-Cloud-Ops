@@ -124,12 +124,12 @@ def test_apply_champion_is_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_register_and_promote_against_a_real_local_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"file://{tmp_path}")
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", tmp_path.as_uri())
     monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
     monkeypatch.setenv("MLFLOW_DISABLE_TELEMETRY", "true")
     import mlflow
 
-    mlflow.set_tracking_uri(f"file://{tmp_path}")
+    mlflow.set_tracking_uri(tmp_path.as_uri())
     try:
         first = reg.register_and_promote(_result(f1=0.6, fa=1.0))
         assert first["promoted"] and first["previous_champion"] is None
