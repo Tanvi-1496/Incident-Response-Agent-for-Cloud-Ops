@@ -43,6 +43,9 @@ log = get_logger(__name__)
 CLAIM_IDLE_MS = 3 * 60 * 1000
 TOUCH_S = 30.0
 RECLAIM_S = 60.0
+# A job whose worker died this many times (crash, OOM kill) is not handed out again: retrying it would only kill
+# the next worker too (live 2026-12-10: an investigation OOM-killed the worker on every reclaim).
+MAX_DELIVERIES = 3
 ALIVE_PREFIX = "aegis:worker:alive:"
 ALIVE_TTL_S = 3 * int(TOUCH_S)  # three missed touches: the worker is gone
 # This process's identity in locks: set by run_worker to the consumer name; unique per process otherwise.
@@ -137,6 +140,37 @@ async def _fail(incident_key: str, reason: str) -> None:
             await service.transition(db, inc, Status.FAILED, actor="aegis", reason=reason)
         else:
             await service.record_event(db, inc, "investigation_failed", "aegis", reason)
+
+
+async def drop_poison_jobs(r: Any, entries: list[Any]) -> list[Any]:
+    """Return the reclaimed entries that may run again; give up on those delivered more than MAX_DELIVERIES
+    times. A dropped job is acknowledged, and its incident is marked failed with the reason, never left
+    "investigating" with nobody working on it."""
+    keep: list[Any] = []
+    for msg_id, fields in entries:
+        try:
+            info = await r.xpending_range(JOBS_STREAM, JOBS_GROUP, min=msg_id, max=msg_id, count=1)
+            times = int(info[0]["times_delivered"]) if info else 1
+        except (RedisError, OSError, KeyError, IndexError):
+            times = 1
+        if times <= MAX_DELIVERIES:
+            keep.append((msg_id, fields))
+            continue
+        kind = fields.get("kind", "")
+        log.error("worker.job_abandoned", id=msg_id, kind=kind, deliveries=times)
+        with contextlib.suppress(RedisError, OSError):
+            await r.xack(JOBS_STREAM, JOBS_GROUP, msg_id)
+        try:
+            incident = json.loads(fields.get("payload", "{}")).get("incident")
+        except ValueError:
+            incident = None
+        if incident:
+            await _fail(
+                str(incident),
+                f"{kind} job abandoned: the worker running it stopped {times - 1} times "
+                "(crash or out of memory); see the worker logs",
+            )
+    return keep
 
 
 async def _settle(incident_key: str) -> None:
@@ -267,6 +301,7 @@ async def run_worker() -> None:
             log.warning("worker.reclaim_failed", error=type(e).__name__)
             return []
         entries = [e for e in (claimed[1] if claimed else []) if e and e[1] and e[0] not in in_flight]
+        entries = await drop_poison_jobs(r, entries)
         if entries:
             log.warning("worker.reclaimed", jobs=[e[0] for e in entries])
         return entries

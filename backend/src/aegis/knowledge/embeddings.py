@@ -54,6 +54,9 @@ class HashingEmbedder:
         return self._vec(text)
 
 
+EMBED_BATCH = 8
+
+
 class FastEmbedder:
     def __init__(self, model: str) -> None:
         from fastembed import TextEmbedding
@@ -63,7 +66,10 @@ class FastEmbedder:
         self.dim = len(next(iter(self._m.embed(["probe"]))))
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        return [list(map(float, v)) for v in self._m.embed(texts)]
+        # Small batches: ONNX Runtime's activation memory grows with the batch, padded to its longest text. One
+        # batch of the whole corpus (60 chunks) peaked at 693 MiB against 298 MiB in batches of 8 (measured
+        # 2026-12-10) and got the 768 MiB worker OOM-killed on every retry after the corpus changed.
+        return [list(map(float, v)) for v in self._m.embed(texts, batch_size=EMBED_BATCH)]
 
     def embed_query(self, text: str) -> list[float]:
         # BGE models expect this prefix on queries for retrieval.

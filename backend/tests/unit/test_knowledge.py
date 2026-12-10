@@ -84,3 +84,25 @@ async def test_evaluation_runs_every_mode_and_skips_rerank_without_a_model() -> 
     assert "skipped" in r["modes"]["hybrid_rerank"]
     for m in ("dense", "bm25", "hybrid"):
         assert 0.0 <= r["modes"][m]["mrr"] <= 1.0
+
+
+def test_fastembed_indexes_in_small_batches_regression_2026_12_10(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The whole corpus in one batch peaked at 693 MiB and got the 768 MiB worker OOM-killed after a corpus edit."""
+    import fastembed
+
+    from aegis.knowledge import embeddings
+
+    calls: list[int | None] = []
+
+    class Fake:
+        def __init__(self, model: str) -> None:
+            pass
+
+        def embed(self, texts: list[str], batch_size: int | None = None):  # type: ignore[no-untyped-def]
+            calls.append(batch_size)
+            return iter([[0.0, 1.0] for _ in texts])
+
+    monkeypatch.setattr(fastembed, "TextEmbedding", Fake)
+    e = embeddings.FastEmbedder("BAAI/bge-small-en-v1.5")
+    assert len(e.embed([f"chunk {i}" for i in range(60)])) == 60
+    assert calls[-1] == embeddings.EMBED_BATCH and embeddings.EMBED_BATCH <= 8

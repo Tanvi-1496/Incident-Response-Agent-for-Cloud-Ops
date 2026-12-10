@@ -68,6 +68,7 @@ desktop.on("pageerror", (e) => errors.push(e.message));
 desktop.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 const shot = (page, name) => page.screenshot({ path: `${OUT}/${name}.png`, fullPage: true });
 
+let injected = false;
 try {
   TOKEN = await token("approver");
 
@@ -85,9 +86,16 @@ try {
     Number(process.env.AEGIS_E2E_BASELINE_WAIT_S ?? 2400),
     30,
   );
+  // An open incident on the service would absorb the new fault's alerts (dedup and grouping are by service), so the
+  // run could never see a fresh incident. Stop with the reason instead of timing out (live 2026-12-10, INC-0029).
+  const openOnService = (await get("/incidents?state=open&limit=100")).items.filter((i) => i.service === SERVICE);
+  if (openOnService.length) {
+    throw new Error(`${openOnService.map((i) => `${i.key} (${i.status})`).join(", ")} still open on ${SERVICE}; close it first`);
+  }
   const started = new Date();
   log(`injecting ${FAULT} into ${SERVICE} (local simulation)`);
   compose("exec", "-T", "warden", "aegis", "demo", "inject", SERVICE, FAULT);
+  injected = true;
 
   // 1. Detection → investigation → plan → pre-flight → approval_pending.
   const inc = await until(
@@ -225,6 +233,10 @@ try {
   check("run completed", false, e.message);
   await shot(desktop, "zz-failure").catch(() => {});
 } finally {
+  if (injected) {
+    // Never leave the demo fault running, whatever happened (live 2026-12-10: a failed run left the leak on).
+    try { compose("exec", "-T", "warden", "aegis", "demo", "reset", SERVICE); } catch (e) { log(`reset failed: ${e.message}`); }
+  }
   await browser.close();
 }
 

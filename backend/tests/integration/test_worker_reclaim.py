@@ -76,3 +76,50 @@ async def test_a_dead_workers_incident_lock_is_taken_over_regression_2026_12_10(
     assert not await acquire_incident_lock("INC-0042", 600)  # this worker already runs it: no second run
     await release_incident_lock("INC-0042")
     assert await r.get(lock) is None
+
+
+async def test_a_job_that_keeps_killing_workers_is_abandoned_and_the_incident_failed(db: None) -> None:
+    """Live 2026-12-10: an investigation OOM-killed the worker on every reclaim, for ever."""
+    from sqlalchemy import select
+
+    from aegis.core.clock import utcnow
+    from aegis.db.models import Incident
+    from aegis.db.session import session_scope
+    from aegis.incidents.schemas import AlertEvent
+    from aegis.incidents.service import ingest_alert
+
+    async with session_scope() as db:
+        created, _, _ = await ingest_alert(
+            db,
+            AlertEvent(
+                source="alertmanager",
+                alertname="DatabasePoolSaturated",
+                service="inventory",
+                namespace="meridian",
+                starts_at=utcnow(),
+            ),
+        )
+        assert created is not None
+        key = created.key
+    await ensure_job_group()
+    r = get_redis()
+    await enqueue_job("investigate", {"incident": key})
+    await r.xreadgroup(JOBS_GROUP, "dead-1", {JOBS_STREAM: ">"}, count=1)
+    entries: list[Any] = []
+    for n in range(worker.MAX_DELIVERIES):  # every reclaim counts as one more delivery
+        claimed = await r.xautoclaim(JOBS_STREAM, JOBS_GROUP, f"dead-{n + 2}", 0, "0-0", count=10)
+        entries = claimed[1]
+    assert await worker.drop_poison_jobs(r, entries) == []
+    assert (await r.xpending(JOBS_STREAM, JOBS_GROUP))["pending"] == 0
+    async with session_scope() as db:
+        inc = (await db.execute(select(Incident).where(Incident.key == key))).scalar_one()
+    assert inc.status == "failed"
+
+
+async def test_a_job_retried_after_one_worker_restart_still_runs(db: None) -> None:
+    await ensure_job_group()
+    r = get_redis()
+    await enqueue_job("investigate", {"incident": "INC-0001"})
+    await r.xreadgroup(JOBS_GROUP, "dead-1", {JOBS_STREAM: ">"}, count=1)
+    claimed = await r.xautoclaim(JOBS_STREAM, JOBS_GROUP, "new-1", 0, "0-0", count=10)
+    assert len(await worker.drop_poison_jobs(r, claimed[1])) == 1
