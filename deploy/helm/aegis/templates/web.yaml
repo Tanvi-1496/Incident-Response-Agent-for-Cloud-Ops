@@ -6,7 +6,8 @@ metadata:
   labels: {{- include "aegis.labels" . | nindent 4 }}
 data:
   default.conf: |
-    # Same as frontend/nginx.conf, with the API address of this release.
+    # Same as frontend/nginx.conf, with the API address of this release. The Service name has a stable
+    # cluster IP, so no runtime resolver is needed here (Compose needs one: container IPs change).
     server {
       listen 8080;
       server_name _;

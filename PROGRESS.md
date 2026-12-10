@@ -223,12 +223,19 @@ design).
 | Blueprint v1 F7, Postmortem-to-Regression, missing | audit against the blueprint | `aegis freeze <incident>`: an incident whose root cause a person confirmed is frozen (relative times, redacted, later points dropped) into a Proving Ground scenario with its own fixtures; the runner replays them. Integration test freezes INC-0001 and replays it |
 | Blueprint v1 F15, SLO burn-rate forecaster, missing | audit | `aegis/slo/forecast.py`: multi-window burn rates (SRE Workbook), coverage-aware, remaining budget and exhaustion forecast; Sentinel raises `SLOBudgetBurn` once on a page/ticket burn and resolves it; `GET /api/v1/slo`; Command Center panel. Live: both SLOs evaluated on real Prometheus data, figures checked by hand against Prometheus (orders 17 % traffic-weighted errors over the stored 7 h, from yesterday's demo faults; 2 h+ windows "no data" because the stack was down overnight) |
 | Blueprint v1 F13, Runbook Compiler, missing | audit | `aegis/knowledge/runbook_compiler.py`: fenced `aegis-action` YAML in runbooks, checked against the catalogue, front matter, telemetry allowlist and the remediation policy (dry run, tier and approver role); the planner uses compiled steps first and cites them. 10 typed steps in 6 runbooks; `aegis knowledge compile`, `GET /api/v1/knowledge/runbooks/compiled`, Knowledge page tab. Retrieval re-measured: unchanged or slightly better |
+| Live E2E run 3 (09:44 image) **failed 0/1**: timed out waiting for an incident awaiting approval | worker logs, Redis lock, `dmesg` | three defects, all fixed and verified live: (1) a worker replaced mid-investigation left its per-incident lock (value: the pid, identical across containers); the reclaimed job saw "already running" and was dropped, so INC-0029 sat in "investigating" with nobody on it. Locks now name their holder with a liveness key, dead holders are taken over (live: `worker.lock_taken_over`). (2) The edited corpus was re-embedded in one ONNX batch: 693 MiB peak (measured) and the 768 MiB worker was **OOM-killed on every retry**. Batches of 8 (298 MiB measured); live rebuild peaked at 418 MiB with no restart. (3) A job that kills its worker was retried for ever; now abandoned after 3 deliveries with the incident marked failed (live: `worker.job_abandoned`, deliveries 4) |
+| UI returned 502 for every API call after the api container alone was recreated | curl through nginx | nginx resolved `api` once at start-up; it now resolves through Docker's DNS per request. Verified: two api recreations, API still reachable through the UI |
+| E2E script could only time out when an incident was already open on its service, and left its fault injected after a failure | run 3 | it now refuses to start with the open incident named, and always resets the fault it injected |
+| SLO early warnings, live | INC-0029's alerts | `SLOBudgetBurn` raised for orders (08:53) and gateway (09:03) during the injected fault and resolved at 09:08 |
+| INC-0029 (inventory): detected 08:40 (latency during an image build), absorbed the run-3 injected pool leak; re-investigated after the fixes: db pool exhaustion in inventory (85 %), ACT-0025 restart pre-flighted (RCI 86) and **awaiting approval** | evidence | the agent removed the injected fault at about 09:00; every alert resolved by 09:08 (pool 80 %, errors 0 %). Left for the owner: recommended reject ACT-0025 and resolve INC-0029. Until INC-0029 is closed the E2E cannot rerun (it needs no open incident on inventory) |
 
 ## Tests (all actually run)
 
 | Date | Suite | Result |
 |---|---|---|
-| 2026-12-10 09:00 | Backend unit + integration (Postgres + Redis + OPA) | **312 passed** (63 s); ruff, format, mypy (126 files) clean |
+| 2026-12-10 09:20 | Backend unit + integration (Postgres + Redis + OPA) | **316 passed** (65 s); ruff, format, mypy (126 files) clean |
+| 2026-12-10 09:00 | Backend unit + integration | 312 passed (before the worker fixes) |
+| 2026-12-10 09:25 | `scripts/e2e/live-demo.mjs` run 3 | **Failed** (0/1): see the worker defects above; not rerun yet because INC-0029 awaits the owner |
 | 2026-12-10 09:00 | Frontend typecheck, ESLint, Vitest, build | 13 files, **51 passed**; build OK |
 | 2026-12-10 09:10 | Live stack after rebuilding the api and web images | `GET /api/v1/slo` and `/knowledge/runbooks/compiled` answer (8 runbooks compile); Playwright: SLO panel and Runbook steps tab render, no page errors; Sentinel cycles clean with the SLO scan, no false alarm after the restart |
 | 2026-12-10 08:55 | `aegis eval retrieval --in-memory` (fastembed) before/after the runbook blocks | hybrid MRR 0.979 → 1.000, Recall@5 0.944 → 0.958; no metric fell |
@@ -265,6 +272,7 @@ design).
   investigation so far used the deterministic heuristic provider, labelled as such in the UI, the LLM-call
   records and the Proving Ground report. The Gemini adapter is implemented and unit-tested against a fake
   client only (`test_llm_providers.py`).
+* **INC-0029 (inventory) awaits approval of ACT-0025**; the fault behind it is gone (removed by the agent). Recommended: reject ACT-0025, resolve INC-0029, then rerun the E2E.
 * **INC-0027 (orders) is escalated** after the owner-approved ACT-0021 executed with an inconclusive verification. Closing it (resolve as a false alarm, or keep open) is the owner's decision.
 * SLO budgets are computed over the covered part of the 30-day period; with only hours of Prometheus history the long windows (6 h, 1 d, 3 d) show "no data", so only page-level burns can be raised until a day of history exists.
 * The Runbook Compiler's steps act only on the root-cause component; runbooks cannot name other targets by design.
@@ -300,7 +308,7 @@ design).
 
 1. Done 2026-12-09 20:26: README rewritten, docs accuracy pass, release ZIP built with
    `git archive --format=zip --prefix=aegis/ -o dist/aegis-<commit>.zip HEAD` (dist/ is git-ignored).
-2. Done 2026-12-10: INC-0024/0025 decided on the evidence; E2E 27/27; ACT-0021 approved by the owner (executed, unverified). **Owner action:** decide how INC-0027 is closed.
+2. Done 2026-12-10: INC-0024/0025 decided on the evidence; E2E 27/27; ACT-0021 approved by the owner (executed, unverified). **Owner action:** decide INC-0029 / ACT-0025 (recommended: reject, resolve) and how INC-0027 is closed; then rerun the E2E.
 3. Done 2026-12-10: blueprint v1 features F7 (Postmortem-to-Regression), F13 (Runbook Compiler), F15 (SLO forecaster). Remaining "later" features (F16 chaos planner, F17 counterfactuals) are out of scope by the blueprint.
 4. With a Gemini key in the environment: rerun one live incident and `aegis prove`; compare with the heuristic
    batch. With a machine that runs kind: `deploy/kind/up.sh && deploy/kind/smoke.sh`.
