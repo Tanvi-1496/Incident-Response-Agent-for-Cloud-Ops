@@ -277,6 +277,18 @@ def _eval_anomaly(args: argparse.Namespace) -> None:
         )
 
 
+def _freeze(args: argparse.Namespace) -> None:
+    from aegis.core.logging import configure_logging
+    from aegis.proving.regression import NotConfirmed, freeze
+
+    configure_logging()
+    try:
+        path = asyncio.run(freeze(args.incident, Path(args.out)))
+    except (LookupError, NotConfirmed, ValueError) as e:
+        raise SystemExit(str(e)) from e
+    print(f"Frozen {args.incident.upper()} into {path}. Replay: aegis prove --catalogue {path}")
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="aegis", description="AEGIS command line")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -369,6 +381,15 @@ def main(argv: list[str] | None = None) -> None:
     pg.add_argument("--json", help="write the full report as JSON")
     pg.add_argument("--markdown", help="write the report as Markdown")
     pg.set_defaults(func=_prove)
+
+    fz = sub.add_parser(
+        "freeze", help="Postmortem-to-Regression: turn a confirmed incident into a Proving Ground scenario"
+    )
+    fz.add_argument(
+        "incident", help="incident key, e.g. INC-0028 (its root cause must be confirmed by a person)"
+    )
+    fz.add_argument("--out", default="scenarios/regression", help="directory for the scenario and fixtures")
+    fz.set_defaults(func=_freeze)
 
     args = p.parse_args(argv)
     args.func(args)

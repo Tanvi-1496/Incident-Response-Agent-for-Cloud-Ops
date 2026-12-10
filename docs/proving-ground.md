@@ -51,6 +51,30 @@ uv run aegis prove --catalogue ../scenarios/proving-ground.yaml \
 `--publish` stores the batch in the main database (`proving_runs`), where the **Proving Ground** page shows it;
 `--only <id> …` runs a subset; `--json` writes the full report.
 
+## Postmortem-to-Regression (blueprint F7)
+
+A real incident becomes a scenario once a person has confirmed its root cause (the `confirm_root_cause` feedback, the
+same gate as validated memory):
+
+```bash
+cd backend
+uv run aegis freeze INC-0028 --out ../scenarios/regression      # refuses an unconfirmed incident
+uv run aegis prove --catalogue ../scenarios/regression/regression-inc-0028/scenario.yaml \
+  --work-db postgresql+asyncpg://aegis:aegis@localhost:5432/aegis_proving
+```
+
+`freeze` (`backend/src/aegis/proving/regression.py`) writes each telemetry result the investigation recorded in the
+Evidence Ledger as a fixture. It uses the newest result per query; verification evidence is left out. Times are made
+relative to the investigation's window end, later points are dropped, and the data is redacted again. It also writes
+the non-remediation changes in the window, the firing alerts with their offsets from the onset, the topology, and
+the **confirmed** root cause as ground truth, plus the actions that succeeded. The runner copies those fixtures
+instead of synthesising telemetry. A query the original investigation did not make has no fixture and replays as an
+empty, labelled result: nothing is invented.
+
+Tested: `tests/unit/test_regression.py` (re-anchoring, redaction, newest result, path containment) and the
+bad-deploy integration test, which investigates, confirms through the API, freezes, loads the scenario and replays
+a frozen query. A live freeze needs a confirmed incident: none was confirmed in the development environment.
+
 ## Results and what they changed
 
 2026-12-10: two scenarios added (`config-change-payments`, `error-burst-catalog`), so every fault class AEGIS can

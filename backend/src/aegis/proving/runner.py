@@ -17,6 +17,7 @@ Two variants are scored on the same scenarios:
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 import time
 import uuid
@@ -44,10 +45,14 @@ class Scenario:
     alerts: list[dict[str, Any]]
     truth: dict[str, Any]
     topology: list[tuple[str, str]] = field(default_factory=list)
+    # Frozen from a real incident (proving/regression.py): recorded fixtures and changes replace the synthesizer.
+    fixtures: Path | None = None
+    changes: list[dict[str, Any]] = field(default_factory=list)
 
 
 def load_catalogue(path: str | Path) -> list[Scenario]:
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    base = Path(path).resolve().parent
     out = []
     for s in raw.get("scenarios", []):
         spec = dict(s["spec"])
@@ -62,12 +67,24 @@ def load_catalogue(path: str | Path) -> list[Scenario]:
                 alerts=list(s["alerts"]),
                 truth=dict(s["truth"]),
                 topology=[(a, b) for a, b in s.get("topology", [])],
+                fixtures=_fixture_dir(base, s["fixtures"]) if s.get("fixtures") else None,
+                changes=list(s.get("changes", [])),
             )
         )
     ids = [s.id for s in out]
     if len(ids) != len(set(ids)):
         raise ValueError("duplicate scenario id in catalogue")
     return out
+
+
+def _fixture_dir(base: Path, rel: str) -> Path:
+    """A frozen scenario's fixtures, which must sit inside the catalogue's own directory."""
+    d = (base / rel).resolve()
+    if base not in d.parents and d != base:
+        raise ValueError(f"fixtures path {rel!r} leaves the catalogue directory")
+    if not d.is_dir():
+        raise ValueError(f"fixtures directory {d} does not exist")
+    return d
 
 
 def check_work_db(work_url: str, main_url: str | None) -> None:
@@ -270,7 +287,11 @@ async def _run_scenario(sc: Scenario, fixture_dir: Path) -> dict[str, Any]:
     _clear(fixture_dir)
     now = datetime.now(UTC)
     onset = now - timedelta(minutes=sc.spec.onset_min_before_end)
-    changes = write_fixtures(sc.spec, fixture_dir)
+    if sc.fixtures is not None:  # a frozen real incident: replay exactly what its investigation saw
+        shutil.copytree(sc.fixtures, fixture_dir, dirs_exist_ok=True)
+        changes = sc.changes
+    else:
+        changes = write_fixtures(sc.spec, fixture_dir)
     keys: list[str] = []
     async with session_scope() as db:
         for c in absolute_changes(changes, now):

@@ -81,7 +81,9 @@ async def _scenario(spec: ScenarioSpec, root: Path) -> datetime:
     return now - timedelta(minutes=spec.onset_min_before_end - 1)
 
 
-async def test_bad_deploy_is_identified_with_cited_evidence(db: None, fixtures_dir: Path) -> None:
+async def test_bad_deploy_is_identified_with_cited_evidence(
+    db: None, fixtures_dir: Path, tmp_path: Path
+) -> None:
     spec = ScenarioSpec(
         name="bad-deploy",
         origin="orders",
@@ -167,6 +169,39 @@ async def test_bad_deploy_is_identified_with_cited_evidence(db: None, fixtures_d
     found = await recall(mem.fingerprint_text, k=3)
     assert [f.incident for f in found] == ["INC-0001"]
     assert await recall(mem.fingerprint_text, k=3, exclude="INC-0001") == []
+
+    # Postmortem-to-Regression: the confirmed incident becomes a Proving Ground scenario with its own evidence.
+    from aegis.proving.regression import freeze
+    from aegis.proving.runner import load_catalogue
+    from aegis.telemetry.backends import FixtureBackend
+    from aegis.telemetry.catalogue import get_template
+
+    path = await freeze("INC-0001", tmp_path / "regression")
+    (sc,) = load_catalogue(path)
+    assert sc.id == "regression-inc-0001" and sc.fixtures is not None
+    assert sc.truth == {"service": "orders", "fault_class": "deployment_regression", "actions": []}
+    assert [c["kind"] for c in sc.changes] == ["deployment"] and sc.changes[0]["rel_s"] < 0
+    assert sc.alerts[0]["alertname"] == "HighErrorRate" and sc.alerts[0]["offset_min"] >= 0
+    # Replaying a frozen query returns the values the investigation saw, re-anchored to the new window end.
+    async with session_scope() as db:
+        seen = (
+            await db.execute(
+                select(EvidenceItem)
+                .where(
+                    EvidenceItem.template == "error_ratio", EvidenceItem.params["service"].astext == "orders"
+                )
+                .order_by(EvidenceItem.captured_at.desc())
+                .limit(1)
+            )
+        ).scalar_one()
+    t = get_template("error_ratio")
+    end = datetime.now(UTC)
+    replayed = await FixtureBackend(sc.fixtures).fetch(
+        t, "", {"service": "orders"}, end - timedelta(hours=2), end, 15
+    )
+    then = [v for _, v in seen.result["series"][0]["points"]]
+    now_ = [v for _, v in replayed["series"][0]["points"]]
+    assert now_ == then[-len(now_) :] and len(now_) >= len(then) - 1
 
 
 async def test_pool_exhaustion_without_deploy(db: None, fixtures_dir: Path) -> None:
