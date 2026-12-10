@@ -74,6 +74,17 @@ try {
   // 0. Clean start: healthy demo app, fresh Sentinel state.
   compose("exec", "-T", "warden", "aegis", "demo", "reset", SERVICE);
   execFileSync("docker", ["exec", "aegis-redis-1", "redis-cli", "del", "aegis:sentinel:state"]);
+  // Recovery is verified against a pre-incident baseline. Right after a cold start, or while earlier incidents'
+  // windows cover the look-back, there is none and the honest verdict is "inconclusive" (live 2026-12-10: fault
+  // injected 5 minutes after the stack started). Wait until the Sentinel has stored an undisturbed reference
+  // (20 minutes of clean data); with none after the timeout, stop instead of reporting a misleading failure.
+  const refKey = `aegis:baseline:${SERVICE}:db_pool_utilisation`;
+  await until(
+    `an undisturbed ${SERVICE} baseline (${refKey}); resolve open incidents and let the stack run 20 minutes`,
+    () => execFileSync("docker", ["exec", "aegis-redis-1", "redis-cli", "exists", refKey], { encoding: "utf8" }).trim() === "1",
+    Number(process.env.AEGIS_E2E_BASELINE_WAIT_S ?? 2400),
+    30,
+  );
   const started = new Date();
   log(`injecting ${FAULT} into ${SERVICE} (local simulation)`);
   compose("exec", "-T", "warden", "aegis", "demo", "inject", SERVICE, FAULT);
