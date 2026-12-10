@@ -4,7 +4,10 @@
   running every ``TOUCH_S`` (XCLAIM resets their idle time), so any job idle for ``CLAIM_IDLE_MS`` belongs to a
   worker that died or was replaced; every worker reclaims such jobs every ``RECLAIM_S``, not only at start-up
   (observed live: a job delivered two minutes before a worker restart stayed pending for good).
-* One investigation per incident at a time (Redis lock with TTL).
+* One investigation per incident at a time: a Redis lock that names the worker holding it. Every worker keeps a
+  short-lived liveness key; a lock whose holder is no longer alive is taken over, never obeyed (observed live
+  2026-12-10: a worker replaced mid-investigation left its lock behind, the reclaimed job saw "already running"
+  and was dropped, and INC-0029 stayed "investigating" with nobody working on it).
 * Every run is bounded by ``investigation_timeout_s``; a timeout or crash moves the incident to ``failed`` with
   the reason on its timeline, never silently.
 """
@@ -40,6 +43,43 @@ log = get_logger(__name__)
 CLAIM_IDLE_MS = 3 * 60 * 1000
 TOUCH_S = 30.0
 RECLAIM_S = 60.0
+ALIVE_PREFIX = "aegis:worker:alive:"
+ALIVE_TTL_S = 3 * int(TOUCH_S)  # three missed touches: the worker is gone
+# This process's identity in locks: set by run_worker to the consumer name; unique per process otherwise.
+OWNER = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+
+# Take over ``KEYS[1]`` only if it still holds ``ARGV[1]`` (the dead holder), so two workers cannot both win.
+_TAKE_OVER = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('set', KEYS[1], ARGV[2], 'EX', ARGV[3]) else return false end"
+_RELEASE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+
+
+async def mark_alive(owner: str | None = None) -> None:
+    await get_redis().set(f"{ALIVE_PREFIX}{owner or OWNER}", "1", ex=ALIVE_TTL_S)
+
+
+async def acquire_incident_lock(key: str, ttl_s: int) -> bool:
+    """True when this worker may investigate ``key``: the lock was free, or its holder is no longer alive."""
+    r = get_redis()
+    lock = f"{LOCK_PREFIX}{key}"
+    await mark_alive()
+    if await r.set(lock, OWNER, nx=True, ex=ttl_s):
+        return True
+    holder = await r.get(lock)
+    if holder is None:  # released between the two calls
+        return bool(await r.set(lock, OWNER, nx=True, ex=ttl_s))
+    holder = holder.decode() if isinstance(holder, bytes) else str(holder)
+    if holder == OWNER or await r.exists(f"{ALIVE_PREFIX}{holder}"):
+        return False
+    if await r.eval(_TAKE_OVER, 1, lock, holder, OWNER, ttl_s):  # type: ignore[misc]
+        log.warning("worker.lock_taken_over", incident=key, dead_holder=holder)
+        return True
+    return False
+
+
+async def release_incident_lock(key: str) -> None:
+    await get_redis().eval(_RELEASE, 1, f"{LOCK_PREFIX}{key}", OWNER)  # type: ignore[misc]
+
+
 LOCK_PREFIX = "aegis:lock:incident:"
 
 
@@ -126,9 +166,7 @@ async def handle_job(inv: Investigator, kind: str, payload: dict[str, Any]) -> N
     s = get_settings()
     if kind == "investigate":
         key = str(payload["incident"])
-        r = get_redis()
-        lock = f"{LOCK_PREFIX}{key}"
-        if not await r.set(lock, os.getpid(), nx=True, ex=s.investigation_timeout_s + 60):
+        if not await acquire_incident_lock(key, s.investigation_timeout_s + 60):
             log.info("worker.investigation_already_running", incident=key)
             return
         try:
@@ -146,7 +184,7 @@ async def handle_job(inv: Investigator, kind: str, payload: dict[str, Any]) -> N
             log.exception("worker.investigation_crashed", incident=key)
             await _fail(key, f"investigation error: {type(e).__name__}: {str(e)[:300]}")
         finally:
-            await r.delete(lock)
+            await release_incident_lock(key)
         return
     if kind == "remediate":
         key = str(payload["incident"])
@@ -179,7 +217,9 @@ async def run_worker() -> None:
 
     apply_champion(get_settings())  # recovery verification uses the same detection threshold as the Sentinel
     s = get_settings()
+    global OWNER
     consumer = f"{socket.gethostname()}-{os.getpid()}"
+    OWNER = f"{consumer}-{uuid.uuid4().hex[:8]}"  # a restarted container can reuse hostname and pid
     await ensure_job_group()
     r = get_redis()
     stop = asyncio.Event()
@@ -201,12 +241,20 @@ async def run_worker() -> None:
             log.exception("worker.job_failed", id=msg_id)
         finally:
             slots.release()
-            await r.xack(JOBS_STREAM, JOBS_GROUP, msg_id)
             in_flight.discard(msg_id)
+            try:
+                await r.xack(JOBS_STREAM, JOBS_GROUP, msg_id)
+            except (
+                RedisError,
+                OSError,
+            ) as e:  # unacknowledged jobs are reclaimed later; never crash the task
+                log.warning("worker.ack_failed", id=msg_id, error=type(e).__name__)
 
     async def touch() -> None:
         # Keep our running jobs' idle time low so no other worker mistakes them for abandoned ones.
         while not stop.is_set():
+            with contextlib.suppress(RedisError, OSError):
+                await mark_alive()
             await asyncio.sleep(TOUCH_S)
             if in_flight:
                 with contextlib.suppress(RedisError, OSError):
