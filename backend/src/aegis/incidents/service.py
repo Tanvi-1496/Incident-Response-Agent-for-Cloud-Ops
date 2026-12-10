@@ -196,6 +196,23 @@ async def ingest_alert(session: AsyncSession, alert: AlertEvent) -> tuple[Incide
         reason = (
             "same fingerprint" if existing.fingerprint == alert.fingerprint else "same service within window"
         )
+        if existing.fingerprint != alert.fingerprint and alert.service:
+            # A new kind of signal on a service that already has an older incident, while a service it depends on
+            # opened an incident since: the newer upstream fault explains the new symptom better. Live 2026-12-10:
+            # an orders pool false alarm (INC-0027, 07:30) absorbed the orders error and latency alerts of an
+            # inventory fault opened at 07:59 (INC-0028), and was re-investigated into proposing a restart of orders.
+            known = set(
+                (
+                    await session.execute(select(Alert.alertname).where(Alert.incident_id == existing.id))
+                ).scalars()
+            )
+            if alert.alertname not in known:
+                found = await _dependency_incident(session, alert.service, since, open_states)
+                if found is not None and found[0].detected_at > existing.detected_at:
+                    existing, reason = (
+                        found[0],
+                        f"{found[1]}; preferred to older {existing.key} on {alert.service}",
+                    )
     elif alert.service:
         # A service that depends on one with an open incident is showing a symptom of that incident.
         found = await _dependency_incident(session, alert.service, since, open_states)

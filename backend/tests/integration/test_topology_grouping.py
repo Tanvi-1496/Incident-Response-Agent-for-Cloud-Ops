@@ -171,3 +171,26 @@ async def test_disturbed_windows_cover_own_and_upstream_incidents(db: None) -> N
     a, b = w_inv[0]
     assert a <= (detected - LEAD).timestamp() + 1 and b == pytest.approx((resolved + SETTLE).timestamp())
     assert w_pay == [] and w_self == []
+
+
+async def test_new_symptom_prefers_a_newer_upstream_incident_regression_2026_12_10(db: None) -> None:
+    """INC-0027/0028: an older orders pool incident must not absorb the orders errors of a newer inventory fault."""
+    await _snapshot()
+    older, created = await _alert("orders", "AnomalousPoolUtilisation")
+    assert created and older is not None
+    cause, created = await _alert("inventory", "DatabasePoolSaturated")
+    assert created and cause is not None
+    joined, created = await _alert("orders", "HighErrorRate")  # a new kind of signal on orders
+    assert not created and joined is not None and joined.key == cause.key
+    again, _ = await _alert(
+        "orders", "AnomalousPoolUtilisation"
+    )  # the older incident's own signal stays there
+    assert again is not None and again.key == older.key
+    async with session_scope() as s:
+        grouped = [
+            e.summary
+            for e in (
+                await s.execute(select(IncidentEvent).where(IncidentEvent.kind == "alert_grouped"))
+            ).scalars()
+        ]
+    assert any(f"preferred to older {older.key} on orders" in g for g in grouped)
