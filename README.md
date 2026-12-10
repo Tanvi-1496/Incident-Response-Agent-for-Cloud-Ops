@@ -35,8 +35,8 @@ evidence: **[PROGRESS.md](PROGRESS.md)**.
 | **Uses the fallback** | Every investigation so far used the **deterministic heuristic reasoner**: no Gemini key was available. It is labelled per agent call, in reports, and in Settings ("gemini is not configured (no API key): heuristic is answering"). |
 | **Simulated** | Meridian (the demo system) and its faults; in Compose, Warden's "restart" calls Meridian's admin API. The UI shows **DEMO · SIMULATED WORKLOAD** on every page. |
 | **Needs credentials** | Gemini, Anthropic or OpenAI keys (`.env`); a Kubernetes cluster for the Kubernetes executor. |
-| **Tested** | GitHub Actions CI (see below); backend 252 tests (unit + Postgres/Redis/OPA integration), frontend 50, `opa test` 6, Helm lint/render/validation, clean image builds, a browser pass over every route at desktop and phone width. |
-| **Not verified** | Gemini against the real API (adapter, timeout and retries tested against fakes and a loopback server only), the Helm chart on a cluster, MLflow registry promotion (not implemented). The scripted live E2E was last run before this release (23/27); its rerun is waiting for two incidents to be decided by a person. |
+| **Tested** | GitHub Actions CI (see below); backend 274 tests (unit + Postgres/Redis/OPA integration), frontend 50, `opa test` 6, Helm lint/render/validation, clean image builds, a browser pass over every route at desktop and phone width. |
+| **Not verified** | Gemini against the real API (adapter, timeout and retries tested against fakes and a loopback server only), the Helm chart on a cluster (kind cannot start pods in the development sandbox; commands in deploy/README.md). The scripted live E2E passed **27/27** on 2026-12-10 (fault → Sentinel → RCA → approval in the UI → simulated restart → verified → resolved → report). |
 
 ## Quick start (Windows PowerShell)
 

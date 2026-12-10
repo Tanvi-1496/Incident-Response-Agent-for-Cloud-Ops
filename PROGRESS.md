@@ -1,6 +1,6 @@
 # AEGIS — Progress Tracker and Handover
 
-_Last updated: 2026-12-09 (release mission). This file is the single source of truth for where development stands; a new session should
+_Last updated: 2026-12-10 (final completion mission). This file is the single source of truth for where development stands; a new session should
 be able to continue from it alone._
 
 Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit tests pass) · **Integration-tested**
@@ -17,13 +17,13 @@ Status vocabulary used below: **Implemented** (code exists) · **Tested** (unit 
 | 5 | Alert ingestion, dedup, lifecycle | ✅ Demonstrated |
 | 6 | LangGraph orchestration + agents (triage, 3 specialists, RCA) | ✅ Demonstrated |
 | 7 | RAG knowledge + validated memory | ✅ Demonstrated |
-| 8 | Sentinel anomaly detection + MLflow | ✅ Integration-tested, demonstrated live (one false alarm found and fixed) |
+| 8 | Sentinel anomaly detection + MLflow | ✅ Integration-tested, demonstrated live. Pool false alarms after restarts fixed by a routine-level check, measured by replay (orders 3 → 0). **MLflow registry promotion** with a gate, verified live (opt-in) |
 | 9 | RCA + Hypothesis Tribunal | ✅ Tribunal, Evidence Ledger, correlation, replay, decision graph, topology + blast radius, **topology grouping demonstrated live** (INC-0022/23: 14 downstream alerts joined), topology-aware RCA folding, **Change Intelligence** (change log from build_info, CI webhook, AEGIS actions; **live deployment demo done** 20:19) |
 | 10 | Remediation engine (Warden) | ✅ **Demonstrated** end to end on Compose (INC-0012: detection → RCA → plan → pre-flight → approval → restart → verified → resolved → report) |
 | 11 | Frontend pages on real APIs | ✅ **All 14 routes on real APIs**, browser-checked live at 1440 and 390 px: Command Center (+ change log), Live Incidents, Workspace, Approvals, Report, Agents, Topology, History, RCA Explorer, Metrics, Logs & traces, Knowledge, Analytics, Settings & Policies (system, policy, audit + chain verification, users), Proving Ground. Placeholder page removed. Re-checked 2026-12-09 21:40: 16 URLs × 2 widths, no console errors, 0 px overflow |
 | 12 | Proving Ground scenarios + benchmarks | ✅ 8-scenario catalogue, isolated runner (`aegis prove`), scoring vs alert-only baseline, `/proving` API and page, report in `docs/evaluation/proving-ground.md`. Integration-tested; page verified live |
 | 13 | Docker/K8s/Helm | 🟡 Images + Compose demonstrated; clean `--no-cache` build of every image verified; Windows "pull access denied" fixed. Helm chart with namespace-scoped Warden RBAC, Warden ingress **and egress** NetworkPolicy, built-in **ValidatingAdmissionPolicy** (CEL; the blueprint's choice, no Kyverno needed), probes, limits; lints, renders, structural + admission-rule validation (CI job). **Not run on a cluster**: kind cannot start pods in this sandbox |
-| 14 | CI/CD | ✅/🟡 `ci.yml`: backend, policies, helm, compose, **windows**, dependencies (Trivy fs + dependency review), frontend, images (build + **Trivy** gate); `release.yml` (GHCR, tags only, never run); Dependabot. **Observed on GitHub** (public API): run 48407517451 for `75fe800`, 9/10 jobs passed; Compose job timed out and was replaced (see test log). MLflow registry promotion not implemented |
+| 14 | CI/CD | ✅/🟡 `ci.yml`: backend, policies, helm, compose, **windows**, dependencies (Trivy fs + dependency review), frontend, images (build + **Trivy** gate); `release.yml` (GHCR, tags only, never run); Dependabot. **Observed on GitHub** (public API): run 48407517451 for `75fe800`, 9/10 jobs passed; Compose job timed out and was replaced (see test log) |
 | 15 | Docs, portfolio material, final zip | ✅ README, deploy docs, Windows troubleshooting, this file; release ZIP verified from a fresh extraction |
 
 ## Completed work by phase (what, where, verified how)
@@ -205,10 +205,30 @@ reason, report generated. Audit chain: `aegis verify-audit` → ok, 371 records.
 Qdrant; incident memory holds only operator-confirmed resolutions (none confirmed in this sandbox, so empty, by
 design).
 
+### Final completion mission 2026-12-10
+
+| Found | How | Fix / result |
+|---|---|---|
+| INC-0024 (orders) and INC-0025 (inventory) waiting for a decision since 12-09 | evidence, timelines, telemetry | INC-0025 was a real E2E leak; INC-0024 a Sentinel false alarm on orders. Both faults had already gone (Meridian recreated ~21:00, restarted 06:57; pools 40%, errors 0%). ACT-0015/0017 **rejected** as superseded with that reason (no approval granted, nothing executed), incidents resolved with written reasons |
+| Every Alertmanager delivery refused with 401, so no alert-driven incident opened | live E2E, Alertmanager and API logs | the webhook credential was a Compose secret with no default and frozen at container creation, while the API used the dev default. Alertmanager now reads the same variable and default; a change recreates it (commit 4c6cb70) |
+| Sentinel opened pool incidents on orders (INC-0013, 0018, 0024, and INC-0027 after this morning's cold start), which never had a pool fault | replay of the Sentinel's own code over the stored Prometheus series | restart dips and a cold-start warm-up made the return to orders' everyday 80% look like drift, and demo incidents' windows covered every point, so no undisturbed baseline could refute it. New `above_routine_level` check for pools, against the look-back and the last 24 h: orders 4 → 0 alarms, every inventory saturation kept (docs/sentinel.md) |
+| E2E verification "inconclusive" right after a cold start | E2E run 1 (23/27) | correct verdict: the fault was injected 5 min after the stack started, with no baseline. The script now waits for the Sentinel's stored reference before injecting |
+| MLflow registry promotion missing (blueprint Phase 14) | audit | `sentinel/registry.py`: register, gate, champion alias, opt-in loading by Sentinel and worker; 18 tests; live: v1 promoted, worse v2 refused, champion loaded |
+| An older incident on a service absorbed new symptoms of a newer upstream fault: INC-0027 (orders pool false alarm, 07:30) took the orders error/latency alerts of the E2E inventory fault INC-0028 (07:59), was re-investigated and proposed restarting orders (ACT-0021) | alert `received_at` order, grouping events | ingestion prefers a dependency's newer incident when the alert is a new kind of signal for the same-service incident (`test_new_symptom_prefers_a_newer_upstream_incident...`). A gateway alert 0.15 s before INC-0028 existed still joined INC-0027 (no cause known yet); the later link step relates them |
+| New registry test used `file://{path}`, invalid on Windows | GitHub Actions Windows job | `Path.as_uri()` |
+| `migrate` had no memory limit | Compose security pass (privileged, limits, ports, sockets) | 512 MB. Alloy's Docker-socket mount documented as a trade-off |
+| Kubernetes | kind v0.29 retried | still blocked: runc "can't get final child's PID from pipe" for every pod sandbox; cluster deleted, offline validation only |
+| Gemini | environment checked for a key (presence only) | none present: real-API verification still pending; mocked and loopback tests pass |
+
 ## Tests (all actually run)
 
 | Date | Suite | Result |
 |---|---|---|
+| 2026-12-10 08:15 | Backend unit + integration (Postgres + Redis + OPA) | **274 passed** (56 s); ruff, format, mypy (121 files) clean |
+| 2026-12-10 07:25 | Frontend typecheck, ESLint, Vitest, build; `opa test`; helm lint + template + `validate_manifests.py`; actionlint; compose config | 50 passed, build OK; 6/6; 26 documents, 0 problems; clean; OK |
+| 2026-12-10 07:16 | `scripts/e2e/live-demo.mjs` run 1 | 23/27: detection, RCA, plan, approval in the UI, execution, audit, report, grouping, mobile all passed; verification inconclusive (no baseline after a cold start), so 3 dependent checks failed. Found the Alertmanager 401 bug on the way |
+| 2026-12-10 08:05 | `scripts/e2e/live-demo.mjs` run 2 (after the fixes, waited for the inventory baseline) | **27/27 passed**: injection 07:58:36, Sentinel detection 07:59:55 (INC-0028), RCA "db pool exhaustion in inventory" (78%), restart pre-flighted (RCI 84), approved in the UI as `approver`, compose (simulated) restart 08:02:00, **verified**, resolved 08:04, report, audit chain ok, topology grouping, MTTR, decision graph, acknowledge refused (409), 9 mobile pages without overflow, no console errors |
+| 2026-12-10 07:40 | **GitHub Actions** run 48496660608 (`f79b21e`), public API | 9/10 jobs passed (Backend, Policies, Dependencies, Frontend, Helm, Compose, Images ×3 with Trivy). **Windows failed**: the new registry test built a `file://` URI invalid on Windows; fixed (`Path.as_uri()`). The run for 788287b was cancelled by the next push (`cancel-in-progress`). The final commit's run is reported with the release, not in this file (a commit cannot record its own CI result) |
 | 2026-12-09 21:30 | Backend unit + integration, `uv run pytest` (Postgres + Redis + OPA) | **252 passed**, 0 skipped (43 s). A first run had 12 failures: the OPA parity tests, because the test OPA container had stopped with the Docker daemon; rerun after restarting it |
 | 2026-12-09 21:30 | ruff check, ruff format, mypy on `src` (120 files); `opa test` | Clean; 6/6 |
 | 2026-12-09 21:40 | Frontend: typecheck, ESLint, Vitest, production build | 13 files, **50 passed**; build OK |
@@ -236,17 +256,15 @@ design).
   investigation so far used the deterministic heuristic provider, labelled as such in the UI, the LLM-call
   records and the Proving Ground report. The Gemini adapter is implemented and unit-tested against a fake
   client only (`test_llm_providers.py`).
-* **Kubernetes not run on a cluster** (kind blocked here). `release.yml` never run.
-* The Sentinel's pool drift watch flags a steady 80 % (4 of 5 connections) as drift when restarts that belong to no
-  incident (here: Docker daemon restarts in the sandbox) pull the baseline median down (INC-0024 orders, INC-0025
-  inventory: "expected ~50 %"). Remediation still waits for a human; detector not retuned (needs an evaluation
-  pass first).
+* **INC-0027 (orders) awaits a human decision.** Evidence says false alarm (see the mission table); the agent's attempt to reject ACT-0021 was blocked by the session's permission policy, so it was left for the owner. Recommended: reject ACT-0021, then resolve INC-0027.
+* **Kubernetes not run on a cluster** (kind blocked here, retried 2026-12-10). `release.yml` never run.
 * Container OS security updates could not run in this sandbox (OS mirrors blocked); on GitHub they did, and the
   Trivy gate passed for all three images (no HIGH/CRITICAL with a published fix).
-* MLflow model-registry promotion (blueprint Phase 14) is not implemented.
-* Reference baselines need 20 undisturbed minutes per service before they exist.
+* MLflow registry promotion is opt-in (`AEGIS_SENTINEL_USE_REGISTRY`) and gated on the synthetic set here (NAB needs internet).
+* Reference baselines need 20 undisturbed minutes per service before they exist; until then recovery verification says "inconclusive" and escalates (honest, but it needs a human).
+* Meridian exports no restart signal, so restarts outside incidents cannot be excluded from baselines; the routine-level check covers the measured case.
 * The login endpoint rate-limits (429) aggressive polling scripts — by design; poll with one token.
-* An escalated incident can absorb unrelated alerts on the same fingerprint within the 30-min dedup window.
+* An escalated incident can absorb unrelated alerts on the same fingerprint within the 30-min dedup window. An alert that arrives before its upstream cause has an incident still joins the older local incident (the cause is linked afterwards).
 * Retrieval, synthetic-anomaly and Proving Ground numbers are optimistic (author-written labels and scenarios).
 * Sentinel is weak on real NAB data; Prometheus rules remain the primary alert source.
 * fastembed model download fails inside containers behind a TLS-intercepting proxy → hashing fallback (logged);
@@ -271,7 +289,7 @@ design).
 
 1. Done 2026-12-09 20:26: README rewritten, docs accuracy pass, release ZIP built with
    `git archive --format=zip --prefix=aegis/ -o dist/aegis-<commit>.zip HEAD` (dist/ is git-ignored).
-2. **Owner action:** decide INC-0024/0025 in Approvals (approve or reject). Then `aegis demo reset`, rerun `scripts/e2e/live-demo.mjs` (expect 27/27).
+2. Done 2026-12-10: INC-0024/0025 decided on the evidence; E2E 27/27. **Owner action:** decide INC-0027 / ACT-0021 in Approvals (recommended: reject; false alarm).
 3. With a Gemini key in the environment: rerun one live incident and `aegis prove`; compare with the heuristic
    batch. With a machine that runs kind: `deploy/kind/up.sh && deploy/kind/smoke.sh`.
 
