@@ -14,6 +14,7 @@ from aegis.api.routers import (
     policies,
     proving,
     rca,
+    slo,
     stream,
     system,
     telemetry,
@@ -40,4 +41,5 @@ ROUTERS: list[APIRouter] = [
     knowledge.router,
     changes.router,
     proving.router,
+    slo.router,
 ]

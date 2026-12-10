@@ -103,6 +103,12 @@ eval anomaly --promote ...`):
 The NAB datasets need internet access and were not part of this run; the gate compares only datasets that both
 versions were evaluated on.
 
+## SLO early warnings
+
+Every 5 minutes, the Sentinel also runs the SLO burn-rate forecaster. A slow or fast burn of an error budget raises
+`SLOBudgetBurn` once, as a pre-incident that is investigated like any other alert, and resolves it once the burn is
+back within budget. See [slo.md](slo.md).
+
 ## Settings
 
 `AEGIS_SENTINEL_INTERVAL_S` (30), `AEGIS_SENTINEL_LOOKBACK_MINUTES` (90), `AEGIS_SENTINEL_STEP_S` (15), `AEGIS_SENTINEL_THRESHOLD` (4.0), `AEGIS_SENTINEL_PERSISTENCE` (3), `AEGIS_SENTINEL_RESOLVE_AFTER_S` (300), `AEGIS_SENTINEL_USE_REGISTRY` (false).

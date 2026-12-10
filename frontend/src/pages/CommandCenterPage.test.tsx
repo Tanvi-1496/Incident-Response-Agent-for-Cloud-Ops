@@ -28,7 +28,22 @@ function mockApi() {
               verification: { verified: 2, failed: 1 }, by_fault_class: { db_pool_exhaustion: 2 },
             })
           : summary(Number(url.searchParams.get("days")))
-        : { items: [], total: 0 };
+        : url.pathname.endsWith("/slo")
+          ? [
+              {
+                slo: "gateway-availability", service: "gateway", objective: 0.995, period_days: 30,
+                burn: { "5m": 2, "1h": 2, "6h": 2, "1d": 2, "3d": 2 }, level: "ticket",
+                budget_remaining: 0.8, exhaustion_s: 12 * 86400, coverage_s: 259200, reason: "", description: "",
+              },
+              {
+                slo: "orders-availability", service: "orders", objective: 0.995, period_days: 30,
+                burn: { "5m": null }, level: "no_data", budget_remaining: null, exhaustion_s: null,
+                coverage_s: 0, reason: "", description: "",
+              },
+            ]
+          : url.pathname.endsWith("/changes")
+            ? []
+            : { items: [], total: 0 };
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   });
 }
@@ -56,6 +71,16 @@ describe("CommandCenterPage", () => {
     expect(screen.getByText("n=0")).toBeInTheDocument(); // MTTA has no samples …
     expect(screen.getAllByText("—").length).toBeGreaterThan(0); // … and is not shown as 0
     expect(screen.getByText(/db pool exhaustion ×2/i)).toBeInTheDocument();
+  });
+
+  it("shows SLO burn, budget and the exhaustion forecast; no data is not shown as healthy", async () => {
+    mockApi();
+    renderPage();
+    expect(await screen.findByText("slow burn")).toBeInTheDocument();
+    expect(screen.getByText("80%")).toBeInTheDocument();
+    expect(screen.getByText("~12 days")).toBeInTheDocument();
+    expect(screen.getByText("no data")).toBeInTheDocument();
+    expect(screen.queryByText("within budget")).not.toBeInTheDocument();
   });
 
   it("refetches for the chosen window", async () => {

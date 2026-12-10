@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
 import { stream } from "@/lib/sse";
 import type {
+  SloRow,
   Action, AgentRun, AnalyticsSummary, BlastRadius, DecisionGraph, Topology, Evidence, EvidenceDetail, Hypothesis, Incident, IncidentEvent, Page,
   ReplayResult, Report, HypothesisRow, RcaSummary, Policies, AuditRecord, AuditVerify, UserRow, SystemStatus,
   TelemetryResult,
@@ -263,4 +264,8 @@ export function useProvingRuns(batch: string | undefined) {
     queryFn: () => api<ProvingRunRow[]>(`/proving/batches/${encodeURIComponent(batch ?? "")}`),
     enabled: !!batch,
   });
+}
+
+export function useSlo() {
+  return useQuery({ queryKey: ["slo"], queryFn: () => api<SloRow[]>("/slo"), refetchInterval: 60_000 });
 }

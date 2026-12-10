@@ -542,3 +542,19 @@ export interface ProvingRunRow {
   };
   provider: string | null;
 }
+
+/** One SLO's multi-window burn rates, remaining error budget and exhaustion forecast (GET /slo). */
+export interface SloRow {
+  slo: string;
+  service: string;
+  objective: number;
+  period_days: number;
+  /** Burn rate per window ("5m" … "3d"); null when the window is not covered by data. */
+  burn: Record<string, number | null>;
+  level: "page" | "ticket" | "ok" | "no_data";
+  budget_remaining: number | null;
+  exhaustion_s: number | null;
+  coverage_s: number;
+  reason: string;
+  description: string;
+}

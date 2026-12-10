@@ -40,6 +40,7 @@ ALERT_FAULT_PRIORS: dict[str, list[FaultClass]] = {
     "KubeContainerOOMKilled": ["memory_leak"],
     # Raised by Sentinel (aegis.sentinel), not by Prometheus rules.
     "AnomalousErrorRate": ["error_burst", "deployment_regression", "dependency_failure"],
+    "SLOBudgetBurn": ["error_burst", "deployment_regression", "dependency_failure"],  # slo/forecast.py
     "AnomalousLatency": ["latency_regression", "db_pool_exhaustion", "cpu_saturation"],
     "AnomalousPoolUtilisation": ["db_pool_exhaustion"],
     "AnomalousMemoryGrowth": ["memory_leak"],

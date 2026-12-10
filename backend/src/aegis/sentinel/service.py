@@ -256,6 +256,72 @@ async def _raise(alert: AlertEvent) -> str | None:
     return key
 
 
+SLO_STATE_KEY = "aegis:slo:state"
+SLO_EVERY_S = 300
+
+
+async def slo_cycle(backend: TelemetryBackend, now: datetime, summary: dict[str, Any]) -> None:
+    """Early warnings from the SLO burn-rate forecaster (slo/forecast.py), at most every SLO_EVERY_S.
+
+    A page- or ticket-level burn raises ``SLOBudgetBurn`` once (a pre-incident, investigated like any alert);
+    it resolves when the burn is back within budget. Not enough data is never a reason to alert."""
+    from aegis.slo.forecast import evaluate_all
+
+    r = get_redis()
+    if not await r.set("aegis:slo:scan", "1", ex=SLO_EVERY_S, nx=True):
+        return
+    try:
+        rows = await evaluate_all(now, backend)
+    except TelemetryUnavailable as e:
+        summary["errors"].append(f"slo: {e}")
+        return
+    for ev in rows:
+        field = ev["slo"]
+        prev = await r.hget(SLO_STATE_KEY, field)
+        labels = {"slo": field, "source": "sentinel", "signal": "slo_burn"}
+        if ev["level"] in ("page", "ticket"):
+            if prev is None:
+                hours = (ev["exhaustion_s"] or 0) / 3600
+                await _raise(
+                    AlertEvent(
+                        source="sentinel",
+                        alertname="SLOBudgetBurn",
+                        severity="sev2" if ev["level"] == "page" else "sev3",
+                        service=ev["service"],
+                        namespace="meridian",
+                        labels=labels,
+                        annotations={
+                            "summary": f"{field}: {ev['level']}-level error-budget burn"
+                            + (
+                                f"; budget exhausted in ~{hours:.1f} h at the current rate"
+                                if ev["exhaustion_s"]
+                                else ""
+                            ),
+                            "description": "Early warning from the AEGIS SLO burn-rate forecaster "
+                            f"(burn {ev['burn']}; budget left {ev['budget_remaining']}).",
+                        },
+                        starts_at=now,
+                    )
+                )
+                await r.hset(SLO_STATE_KEY, field, now.isoformat())
+                summary.setdefault("slo", []).append({"slo": field, "level": ev["level"]})
+        elif prev is not None and ev["level"] == "ok":
+            await _raise(
+                AlertEvent(
+                    source="sentinel",
+                    alertname="SLOBudgetBurn",
+                    status="resolved",
+                    severity="sev3",
+                    service=ev["service"],
+                    namespace="meridian",
+                    labels=labels,
+                    starts_at=datetime.fromisoformat(prev.decode() if isinstance(prev, bytes) else prev),
+                    ends_at=now,
+                )
+            )
+            await r.hdel(SLO_STATE_KEY, field)
+
+
 async def run_cycle(backend: TelemetryBackend | None = None, now: datetime | None = None) -> dict[str, Any]:
     """One pass over every service and signal. Returns what it saw (for logs and tests)."""
     s = get_settings()
@@ -271,6 +337,7 @@ async def run_cycle(backend: TelemetryBackend | None = None, now: datetime | Non
         summary["errors"].append(f"service discovery: {e}")
         return summary
     summary["services"] = len(services)
+    await slo_cycle(backend, now, summary)
     for svc, ns in services:
         windows: list[Window] | None = None  # loaded on the first new detection for this service
         # Refresh this service's reference baselines at most every REFERENCE_REFRESH_S (Redis-throttled).
