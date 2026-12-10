@@ -104,3 +104,31 @@ scenarios:
     alerts:
       - { alertname: HighLatencyP95, service: gateway, severity: warning, offset_min: 1 }
     truth: { service: gateway, fault_class: latency_regression, actions: [] }
+
+  - id: config-change-payments
+    title: Configuration change in payments (missing setting), same build
+    spec:
+      origin: payments
+      fault: config_change
+      callers: [orders]
+      error_message: "KeyError: 'PSP_TIMEOUT_MS' (invalid setting: missing env PSP_TIMEOUT_MS)"
+      seed: 19
+    topology:
+      - [orders, payments]
+      - [payments, psp-sim]
+    alerts:
+      - { alertname: HighErrorRate, service: payments, severity: critical, offset_min: 1 }
+    truth: { service: payments, fault_class: config_change, actions: [rollback_deployment] }
+
+  - id: error-burst-catalog
+    title: Error burst in catalog with no change, no resource pressure and no failing dependency
+    spec:
+      origin: catalog
+      fault: error_burst
+      callers: [gateway]
+      error_message: "ValueError: malformed product id in request"
+      seed: 20
+    alerts:
+      - { alertname: HighErrorRate, service: catalog, severity: critical, offset_min: 1 }
+    truth: { service: catalog, fault_class: error_burst, actions: [] }
+

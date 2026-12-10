@@ -207,8 +207,8 @@ def write_fixtures(spec: ScenarioSpec, root: Path) -> list[dict[str, Any]]:
         _write(root, "error_traces", svc, {"type": "traces", "traces": traces})
 
     changes: list[dict[str, Any]] = []
+    onset = -spec.onset_min_before_end * 60
     if f == "deployment_regression" and spec.new_version:
-        onset = -spec.onset_min_before_end * 60
         changes.append(
             {
                 "rel_s": onset - spec.deploy_min_before_onset * 60,
@@ -216,6 +216,17 @@ def write_fixtures(spec: ScenarioSpec, root: Path) -> list[dict[str, Any]]:
                 "target": o,
                 "revision": spec.new_version,
                 "summary": f"Deployed {o} {spec.new_version}",
+                "source": "proving-ground",
+            }
+        )
+    if f == "config_change":  # the same build, a changed configuration (no new version in build_info)
+        changes.append(
+            {
+                "rel_s": onset - spec.deploy_min_before_onset * 60,
+                "kind": "config",
+                "target": o,
+                "revision": "config-rev-2",
+                "summary": f"Configuration of {o} changed",
                 "source": "proving-ground",
             }
         )

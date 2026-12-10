@@ -53,6 +53,11 @@ uv run aegis prove --catalogue ../scenarios/proving-ground.yaml \
 
 ## Results and what they changed
 
+2026-12-10: two scenarios added (`config-change-payments`, `error-burst-catalog`), so every fault class AEGIS can
+conclude is exercised; the synthesizer now records a `config` change before a config-change onset. Both were
+diagnosed correctly. Config change escalated at 57% confidence instead of proposing a rollback, and the error burst
+got a read-only `collect_diagnostics` where the label expects no action. Both are open findings, not relabelled.
+
 The latest report is [`docs/evaluation/proving-ground.md`](evaluation/proving-ground.md).
 
 The first batch (2026-12-09) found a design gap: the RCA marked a hypothesis a *supported cause* only when its

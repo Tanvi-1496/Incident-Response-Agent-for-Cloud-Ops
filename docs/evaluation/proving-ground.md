@@ -1,6 +1,6 @@
-# Proving Ground — batch PG-20261209-201321
+# Proving Ground — batch PG-20261210-081937
 
-Run 2026-12-09T20:13:21+00:00 · 8 scenarios · LLM providers used: heuristic
+Run 2026-12-10T08:19:37+00:00 · 10 scenarios · LLM providers used: heuristic
 
 Telemetry is seeded synthetic data (aegis.proving.synth), not a live system.
 
@@ -9,8 +9,8 @@ False = concluded with a wrong root cause (the costly error). Brier scores the l
 
 | Variant | Root cause | Leading | Concluded | False | Action | Brier | Misattributed | Median time | Errors |
 |---|---|---|---|---|---|---|---|---|---|
-| multi_agent | 63% | 100% | 62% | 0 | 88% | 0.1002 | 0 | 0.4 s | 0 |
-| alert_baseline | 50% | 50% | 100% | 4 | n/a | n/a | 0 | 0.0 s | 0 |
+| multi_agent | 60% | 100% | 60% | 0 | 70% | 0.0992 | 0 | 0.5 s | 0 |
+| alert_baseline | 50% | 50% | 100% | 5 | n/a | n/a | 0 | 0.0 s | 0 |
 
 ## Per scenario (multi_agent)
 
@@ -24,3 +24,5 @@ False = concluded with a wrong root cause (the costly error). Brier scores the l
 | crash-loop-catalog | crash_loop in catalog | ✔ crash_loop in catalog | 78% | rollback_deployment, collect_diagnostics ✔ | root_cause_identified |
 | psp-outage-payments | dependency_failure in psp-sim | ✔ dependency_failure in psp-sim | 54% | none ✔ | escalated |
 | latency-regression-gateway | latency_regression in gateway | ✔ latency_regression in gateway | 33% | none ✔ | escalated |
+| config-change-payments | config_change in payments | ✔ config_change in payments | 57% | none ✘ | escalated |
+| error-burst-catalog | error_burst in catalog | ✔ error_burst in catalog | 95% | collect_diagnostics ✘ | root_cause_identified |

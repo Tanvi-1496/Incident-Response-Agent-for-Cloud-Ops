@@ -24,11 +24,17 @@ def _sc(truth: dict, alerts: list[dict] | None = None) -> Scenario:
 
 def test_catalogue_loads_and_is_well_formed() -> None:
     cat = load_catalogue(CATALOGUE)
-    assert len(cat) >= 8
+    assert len(cat) >= 10  # blueprint MVP: at least 10 failure scenarios
     for sc in cat:
         assert sc.alerts and sc.truth["service"] and sc.truth["fault_class"] == sc.spec.fault
         # A dependency failure is attributed to the failing dependency, not the service that saw the errors.
         assert sc.spec.origin == sc.truth["service"] or sc.truth["fault_class"] == "dependency_failure"
+    # Every fault class AEGIS can conclude is exercised at least once.
+    from typing import get_args
+
+    from aegis.agents.context import FaultClass
+
+    assert {sc.spec.fault for sc in cat} == set(get_args(FaultClass)) - {"unknown"}
     grouped = next(s for s in cat if s.topology)
     assert grouped.alerts[0]["service"] != grouped.truth["service"], "the hard case alerts on a caller first"
 
@@ -176,3 +182,16 @@ def test_work_db_guard_refuses_the_main_database() -> None:
     check_work_db(url, "postgresql+asyncpg://a:b@h/aegis")
     with pytest.raises(SystemExit):
         check_work_db(url, url)
+
+
+def test_config_change_scenario_records_a_config_change_and_no_new_version(tmp_path: Path) -> None:
+    import json
+
+    from aegis.proving.synth import write_fixtures
+
+    spec = ScenarioSpec(name="c", origin="payments", fault="config_change", seed=1)
+    changes = write_fixtures(spec, tmp_path)
+    assert [(c["kind"], c["target"]) for c in changes] == [("config", "payments")]
+    assert changes[0]["rel_s"] < -spec.onset_min_before_end * 60  # before the onset
+    build = json.loads((tmp_path / "build_info" / "payments.json").read_text())
+    assert len(build["series"]) == 1  # same build: the change is configuration only
