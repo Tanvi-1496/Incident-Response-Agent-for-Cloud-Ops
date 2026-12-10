@@ -193,23 +193,39 @@ def confirmed_against_undisturbed(
     )
 
 
+ROUTINE_HISTORY = timedelta(hours=24)  # how far back a bounded resource's everyday level is learned
+ROUTINE_STEP_S = 300
+
+
 def above_routine_level(
-    points: list[list[float]], since: float, persistence: int, saturation: float | None = None
+    points: list[list[float]],
+    since: float,
+    persistence: int,
+    saturation: float | None = None,
+    history: list[list[float]] | None = None,
 ) -> bool:
-    """Is a new detection above the level the signal held for most of the time before the onset? Pure.
+    """Is a new detection above the level the signal routinely holds? Pure.
 
     A bounded resource that returns to its everyday level after a dip (a restart empties a connection pool,
     which then refills) is not an incident, however much the dip moved the detectors' baselines. The newest
-    ``persistence`` points must all exceed the median of every point before the onset, disturbed or not: a
-    fault that has held a level for most of the look-back is already an open incident. A resource at
-    saturation always counts. With too little history it cannot judge, and the detection stands."""
-    before = np.array([v for t, v in points if t < since and np.isfinite(v)], dtype=float)
+    ``persistence`` points must all exceed the routine level: the median of every point before the onset in the
+    look-back, disturbed or not, or, if higher, the median of the longer ``history`` before the onset. The
+    look-back alone is not enough after a cold start (live 2026-12-10, INC-0027: orders warmed from 40% to its
+    everyday 80% over half an hour, and the 90-minute look-back held only the warm-up). A resource at saturation
+    always counts. With too little history it cannot judge, and the detection stands."""
     recent = np.array([v for t, v in points if t >= since and np.isfinite(v)][-persistence:], dtype=float)
-    if len(recent) < persistence or len(before) < 20:
+    if len(recent) < persistence:
         return True
     if saturation is not None and bool((recent >= saturation).all()):
         return True
-    return bool((recent > float(np.median(before))).all())
+    levels = []
+    for series in (points, history or []):
+        before = np.array([v for t, v in series if t < since and np.isfinite(v)], dtype=float)
+        if len(before) >= 20:
+            levels.append(float(np.median(before)))
+    if not levels:
+        return True
+    return bool((recent > max(levels)).all())
 
 
 def _fmt(v: float | None, unit: str) -> str:
@@ -324,8 +340,22 @@ async def run_cycle(backend: TelemetryBackend | None = None, now: datetime | Non
                 if windows is None:
                     async with session_scope() as db:
                         windows = await disturbed_windows(db, svc, start, now)
+                history: list[list[float]] = []
+                if w.routine:
+                    try:
+                        res_h = await backend.fetch(
+                            t,
+                            t.render({"service": svc}),
+                            {"service": svc},
+                            now - ROUTINE_HISTORY,
+                            now,
+                            ROUTINE_STEP_S,
+                        )
+                        history = (res_h.get("series") or [{}])[0].get("points", [])
+                    except TelemetryUnavailable as e:  # judge on the look-back alone
+                        summary["errors"].append(f"{field}: routine history: {e}")
                 if w.routine and not above_routine_level(
-                    series[0]["points"], a.since, dc.persistence, saturation=t.saturation
+                    series[0]["points"], a.since, dc.persistence, saturation=t.saturation, history=history
                 ):
                     log.info(
                         "sentinel.suppressed",

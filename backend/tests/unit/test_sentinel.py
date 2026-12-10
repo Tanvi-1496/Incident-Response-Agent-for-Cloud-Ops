@@ -210,3 +210,32 @@ def test_routine_level_guard_keeps_real_pool_faults() -> None:
     assert above_routine_level(full, full[240][0], 3, saturation=0.99)
     short = _pts([0.8] * 10 + [0.8] * 3)  # too little history to judge: the detection stands
     assert above_routine_level(short, short[10][0], 3, saturation=0.99)
+
+
+def test_after_a_cold_start_the_routine_level_comes_from_the_longer_history_regression_2026_12_10() -> None:
+    """Live false alarm INC-0027: the stack cold-started at 06:57, orders warmed from 40% to its everyday 80%,
+    and the 90-minute look-back held only the warm-up, so 80% was above its median. Stored series at 07:31:15."""
+    runs = [
+        (0.4, 55),
+        (0.0, 20),
+        (0.6, 1),
+        (0.8, 1),
+        (0.6, 8),
+        (0.8, 1),
+        (0.6, 19),
+        (0.8, 4),
+        (1.0, 1),
+        (0.8, 14),
+    ]
+    t0 = 100_000.0
+    pts = _pts([v for v, n in runs for _ in range(n)])
+    pts = [[t0 + p[0], p[1]] for p in pts]
+    a = assess(pts, "ratio", "higher", threshold=4.0, persistence=3, drift=True, floor=0.25)
+    assert a.anomalous and a.detector == "drift" and a.since is not None
+    assert above_routine_level(pts, a.since, 3, saturation=0.99)  # the look-back alone let it through
+    # The day before, at a 5-minute step: orders held 80%.
+    history = [[t0 - 300.0 * i, 0.8] for i in range(1, 72)]
+    assert not above_routine_level(pts, a.since, 3, saturation=0.99, history=history)
+    # A real step above the everyday level still counts, and so does saturation.
+    leak = [[t, 1.0] for t, _ in pts[-3:]]
+    assert above_routine_level(pts[:-3] + leak, a.since, 3, saturation=0.99, history=history)

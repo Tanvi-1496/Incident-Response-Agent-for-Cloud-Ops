@@ -45,24 +45,33 @@ Coverage: `tests/unit/test_sentinel.py` and `tests/integration/test_sentinel.py`
 ## Routine levels of bounded resources
 
 A restart empties a connection pool, and the refill back to its everyday level looks like a step up to the drift
-detector. For `db_pool_utilisation` (`Watch.routine`), a new alarm also needs `above_routine_level`: the newest
-`persistence` points must all be above the median of **every** point before the onset in the look-back, disturbed or
-not. A pool at saturation always counts, and with fewer than 20 earlier points the detection stands.
+detector. For `db_pool_utilisation` (`Watch.routine`), a new alarm also needs `above_routine_level`. The newest
+`persistence` points must all be above the signal's routine level, which is the higher of two medians, each taken over
+every point before the onset, disturbed or not:
+- the 90-minute look-back;
+- the last 24 hours (`ROUTINE_HISTORY`, 5-minute step; one extra Prometheus query, made only when a new pool alarm is
+  about to open).
+
+A pool at saturation always counts. With fewer than 20 earlier points in both, the detection stands.
 
 Why not the undisturbed baseline alone: during the 2026-12-09 demo runs, other incidents' windows covered every
 orders point from 15:56 to 18:52, so `confirmed_against_undisturbed` had nothing to compare with and (by design)
-let the detection stand.
+let the detection stand. Why 24 hours as well as the look-back: after a cold start the look-back holds only the
+warm-up. On 2026-12-10, orders went from 40% to its everyday 80% over half an hour, and INC-0027 was raised at
+07:31 with the look-back check alone.
 
 **Measured** by replaying the Sentinel's own `assess` and confirmation code minute by minute over the stored
-Prometheus series (12-09 17:30 to 12-10 07:12), with only the incident windows known at each moment:
+Prometheus series (12-09 17:30 to 12-10 08:06), with only the incident windows known at each moment:
 
-| Service | Without the check | With it |
-|---|---|---|
-| orders (no pool fault ever injected) | 3 alarms at 80%, its routine level (61–71% of the look-back) | 0 |
-| inventory | 6 alarms: 3 at 100%, 3 at 60–80% (19:17, 19:54, 21:23) | 5: 4 at 100% (the routine-level 19:17 alarm now fires at 19:26, when the pool saturated) and one at 80% (19:59) that was above its pre-onset median; the 21:23 alarm at 60% after the stack was recreated is gone |
+| Service | No check | Look-back only | Look-back + 24 h |
+|---|---|---|---|
+| orders (no pool fault ever injected) | 4 alarms at 80%, its routine level | 1 (07:31 after the cold start, INC-0027) | **0** |
+| inventory | 6: 3 at 100%, 3 at 60–80% | 5: 4 at 100%, 1 at 80% | 5, all at 100%. Alarms at a routine 60–80% are raised instead when the pool saturates, e.g. 19:17 → 19:26 and 19:54 → 20:07 |
 
-The orders series behind the 18:46 alarm (INC-0013) is a unit-test fixture. Meridian exports no restart signal, so
-restart windows themselves cannot be excluded; this check does not need them.
+The orders series behind INC-0013 (12-09 18:46) and INC-0027 (12-10 07:31) are unit-test fixtures. Meridian exports
+no restart signal, so restart windows themselves cannot be excluded; this check does not need them. Trade-off: a leak
+that settles below saturation at a level the pool already held for most of the day is left to the Prometheus rule
+`DatabasePoolSaturated` and the other watches (error ratio, latency).
 
 ## MLflow registry (opt-in)
 
