@@ -47,7 +47,7 @@ jobs:
         run: |
           docker run -d --name opa -p 8181:8181 -v "$PWD/policies:/policies:ro" \
             openpolicyagent/opa:1.5.1-static run --server --addr=0.0.0.0:8181 /policies
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           version: "0.11.32"
           enable-cache: true
@@ -73,7 +73,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: azure/setup-helm@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
       - name: helm lint
         run: helm lint deploy/helm/aegis
       - name: Render (bundled demo values, and external services + ingress)
@@ -129,7 +129,7 @@ jobs:
           if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) { Install-Module PSScriptAnalyzer -Force -Scope CurrentUser }
           $findings = Invoke-ScriptAnalyzer -Path scripts/aegis.ps1 -Severity Error
           if ($findings) { $findings | Format-Table -AutoSize; exit 1 }
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           version: "0.11.32"
       - name: Backend unit tests (no services needed)
