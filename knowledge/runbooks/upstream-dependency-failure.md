@@ -29,3 +29,13 @@ do not restart `payments`, which would not help.
 - Internal peer at fault: follow the runbook for the peer's failure mode.
 - External peer: no infrastructure action; escalate with evidence. `collect_diagnostics` (LOW risk) records the
   state for the provider ticket.
+
+Typed steps (compiled and checked by the Runbook Compiler):
+
+```aegis-action
+id: record-state-for-escalation
+when: [dependency_failure]
+action: collect_diagnostics
+why: No infrastructure action fixes a failing external peer; record the state for the provider ticket and escalate.
+verify: []
+```

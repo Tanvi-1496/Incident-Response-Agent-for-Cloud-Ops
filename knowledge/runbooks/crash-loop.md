@@ -23,3 +23,21 @@ restarts repeatedly.
 
 Restarting a crash-looping service does not help: it crashes again for the same reason. Prefer
 `rollback_deployment` (HIGH risk) when a version change is implicated.
+
+Typed steps (compiled and checked by the Runbook Compiler):
+
+```aegis-action
+id: roll-back-implicated-version
+when: [crash_loop, config_change, deployment_regression]
+action: rollback_deployment
+why: Restarting a crash-looping service does not help; returning to the previous revision removes the change that broke it.
+verify: [error_ratio]
+```
+
+```aegis-action
+id: record-crash-state
+when: [crash_loop]
+action: collect_diagnostics
+why: Record health, readiness and version for the responder when no version change is implicated.
+verify: []
+```

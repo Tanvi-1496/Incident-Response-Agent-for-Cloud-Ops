@@ -35,6 +35,25 @@ A leak is the likely cause when pool use rises monotonically while request rate 
   replica adds a full pool.
 - Do not raise `DB_POOL_SIZE` during an incident without checking the database's `max_connections`.
 
+Typed steps (compiled and checked by the Runbook Compiler):
+
+```aegis-action
+id: restart-leaking-service
+when: [db_pool_exhaustion]
+action: rollout_restart
+why: A rolling restart releases leaked connections at once. It is a mitigation; the leak returns until the code is fixed.
+verify: [db_pool_utilisation, latency_p95]
+```
+
+```aegis-action
+id: add-capacity
+when: [db_pool_exhaustion]
+action: scale_replicas
+params: {replicas: 2}
+why: For a traffic surge, a second replica adds a pool's worth of capacity. Check the database connection limit first.
+verify: [db_pool_utilisation, latency_p95]
+```
+
 ## Verification
 
 Pool use falls below 70% and p95 latency returns to baseline within 5 minutes.

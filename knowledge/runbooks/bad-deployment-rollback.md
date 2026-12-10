@@ -27,6 +27,16 @@ If any of these fails, a rollback is unlikely to help: keep investigating.
   enough. The schema error `column ... does not exist` means the code expects a column the database lacks, so the
   old code is the safe side.
 
+Typed steps (compiled and checked by the Runbook Compiler):
+
+```aegis-action
+id: roll-back-bad-release
+when: [deployment_regression]
+action: rollback_deployment
+why: The errors began with the new revision; the previous revision is the known-good state.
+verify: [error_ratio, latency_p95]
+```
+
 ## After the rollback
 
 - Error ratio returns to baseline within 5 minutes.

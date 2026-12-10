@@ -33,7 +33,7 @@ reason on its timeline. Nothing is retried automatically.
 |---|---|---|
 | Action catalogue | `remediation/catalogue.py` | `collect_diagnostics` LOW · `rollout_restart`, `scale_replicas` (1–10) MEDIUM · `rollback_deployment` HIGH · anything else CRITICAL (never runs). Strict Pydantic params (`extra=forbid`). Each spec lists the signals it `fixes`. |
 | Policy | `remediation/policy.py`, `policies/aegis/remediation.rego` | Same rules in Python and Rego; both must allow; fails closed. |
-| Planner | `remediation/planner.py` | LLM output schema uses a `Literal` of catalogue names, so the model cannot even express another action. `sanitise_plan` re-validates, forces the target to the root-cause component, refuses out-of-scope targets, removes citations of unknown evidence, de-duplicates. Offline: deterministic fault→action baseline (`FAULT_ACTIONS`). |
+| Planner | `remediation/planner.py` | LLM output schema uses a `Literal` of catalogue names, so the model cannot even express another action. `sanitise_plan` re-validates, forces the target to the root-cause component, refuses out-of-scope targets, removes citations of unknown evidence, de-duplicates. Offline: compiled runbook steps first ([Runbook Compiler](knowledge.md#runbook-compiler-backendsrcaegisknowledgerunbook_compilerpy)), then the deterministic fault→action baseline (`FAULT_ACTIONS`). |
 | RCI | `remediation/rci.py` | See below. |
 | Warden client | `remediation/client.py` | Bearer service token; errors become `WardenError` (unreachable = 503). |
 | Graph | `remediation/graph.py` | Nodes above. Thread id stored on each proposal (`plan_thread`). |

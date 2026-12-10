@@ -30,6 +30,16 @@ uv run aegis eval retrieval --in-memory --json ..\retrieval.json
 
 The in-process store returned identical ranking metrics; only latency differs.
 
+**Re-measured on 2026-12-10** after typed `aegis-action` blocks were added to six runbooks (Runbook Compiler):
+fastembed models, in-process store, 60 chunks. Ranking was unchanged or slightly better.
+
+| Mode | Recall@1 | Recall@5 | MRR | nDCG@5 | p50 latency (ms) |
+|---|---|---|---|---|---|
+| dense | 0.611 | 0.944 | 0.979 | 0.921 | 15.9 |
+| bm25 | 0.583 | 0.944 | 0.958 | 0.920 | 0.1 |
+| hybrid (RRF) | 0.625 | 0.958 | 1.000 | 0.936 | 23.0 |
+| hybrid + rerank | 0.604 | 0.958 | 0.979 | 0.925 | 614.8 |
+
 **Offline hashing embedder (no model download), in-process store**
 
 | Mode | Recall@1 | Recall@5 | MRR | nDCG@5 | p50 latency (ms) |

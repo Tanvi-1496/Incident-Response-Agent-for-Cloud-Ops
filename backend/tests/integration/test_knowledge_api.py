@@ -49,3 +49,18 @@ async def test_search_documents_and_memory(db: None, index: KnowledgeIndex) -> N
             await c.get("/api/v1/knowledge/search", params={"q": "pool", "kind": "a;b"}, headers=h)
         ).status_code == 422
         assert (await c.get("/api/v1/knowledge/memory", headers=h)).json() == []
+
+
+async def test_compiled_runbooks_api(db: None) -> None:
+    await make_user("viewer1", "viewer")
+    async with client() as c:
+        assert (await c.get("/api/v1/knowledge/runbooks/compiled")).status_code == 401
+        h = await login(c, "viewer1")
+        books = {b["id"]: b for b in (await c.get("/api/v1/knowledge/runbooks/compiled", headers=h)).json()}
+    pool = books["rb-db-pool-exhaustion"]
+    assert pool["ok"] and pool["errors"] == []
+    assert [(s["id"], s["action"], s["tier"], s["required_role"]) for s in pool["steps"]] == [
+        ("restart-leaking-service", "rollout_restart", "MEDIUM", "approver"),
+        ("add-capacity", "scale_replicas", "MEDIUM", "approver"),
+    ]
+    assert books["rb-bad-deployment-rollback"]["steps"][0]["required_role"] == "admin"

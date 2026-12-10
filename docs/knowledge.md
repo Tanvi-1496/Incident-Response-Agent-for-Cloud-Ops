@@ -30,6 +30,58 @@ The `knowledge` node runs between `tribunal` and `conclude`.
 3. Knowledge evidence cannot be re-queried by the replay endpoint. It is pinned to the corpus it was retrieved from.
 4. If retrieval is unavailable, the investigation continues and records a `degraded` note.
 
+## Runbook Compiler (`backend/src/aegis/knowledge/runbook_compiler.py`)
+
+Blueprint feature F13. A runbook stays Markdown, for people and for retrieval. It can also carry its remediation
+steps as fenced `aegis-action` blocks of YAML:
+
+````markdown
+```aegis-action
+id: restart-leaking-service
+when: [db_pool_exhaustion]
+action: rollout_restart
+why: A rolling restart releases leaked connections at once. It is a mitigation; the leak returns until the code is fixed.
+verify: [db_pool_utilisation, latency_p95]
+```
+````
+
+| Field | Meaning | Checked against |
+|---|---|---|
+| `id` | unique within the runbook | lower-case letters, digits and dashes; no duplicates |
+| `when` | the fault classes the step addresses (default: all of the runbook's) | the runbook's front-matter `fault_classes`, which must be known fault classes |
+| `action`, `params` | what to do | the action catalogue and its strict parameter models; the action must also be listed in the front-matter `actions` |
+| `why` | the rationale the approver reads | 10 to 600 characters |
+| `verify` | signals that must recover (default: the catalogue's `fixes`) | the allowlisted telemetry templates |
+
+**How the compiler checks a runbook**
+
+- **YAML.** Blocks are parsed with `yaml.safe_load`, and an unknown key is an error.
+- **No targets.** A runbook never names a target. A step acts on the root-cause component, and it applies only
+  when that component is one of the runbook's `services` and inside the remediation scope.
+- **Policy.** Each step is evaluated against the remediation policy in dry run, which records its risk tier and the
+  role that must approve it.
+- **All or nothing.** A runbook with any error yields no steps at all: a half-valid plan is not a plan.
+
+**How the planner uses compiled steps**
+
+- **Ordering.** The deterministic planner (and the LLM prompt, as untrusted data) takes compiled steps first.
+  Runbooks written for the fault class come first; within a runbook, steps keep the order they are written in.
+- **Citations.** Each proposal cites its runbook and step.
+- **Fallback.** Where no compiled step matches, the fixed fault→action baseline still applies. A test checks that
+  the shipped runbooks agree with that baseline.
+- **No new authority.** Compiling grants nothing: every proposal still goes through sanitising, pre-flight, OPA
+  policy, human approval and verification.
+
+**Where to see the results**
+
+- `aegis knowledge compile [--dir ../knowledge] [--json]` prints each runbook's typed steps, tier and gate, and
+  exits non-zero on any error.
+- `GET /api/v1/knowledge/runbooks/compiled` serves the same data.
+- On the Knowledge page, the **Runbook steps** tab shows it.
+
+The shipped corpus compiles to 10 typed steps in 6 runbooks. The latency-regression and high-error-rate runbooks
+stay prose only: they direct the responder to the runbook for the mechanism found.
+
 ## Validated SRE memory (`backend/src/aegis/knowledge/memory.py`)
 
 AEGIS remembers only incidents whose root cause a human confirmed. That confirmation is `POST /api/v1/incidents/{key}/feedback` with `verdict: confirm_root_cause`, which queues a `memorise` job. This means the agents never learn from their own unverified conclusions.

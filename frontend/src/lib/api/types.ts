@@ -558,3 +558,29 @@ export interface SloRow {
   reason: string;
   description: string;
 }
+
+/** A runbook's aegis-action blocks, compiled and checked against the catalogue and policy (GET /knowledge/runbooks/compiled). */
+export interface CompiledStep {
+  id: string;
+  order: number;
+  action: string;
+  params: Record<string, unknown>;
+  when: string[];
+  services: string[];
+  why: string;
+  verify: string[];
+  tier: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+  required_role: string | null;
+}
+
+export interface CompiledRunbook {
+  id: string;
+  path: string;
+  title: string;
+  ok: boolean;
+  fault_classes: string[];
+  services: string[];
+  steps: CompiledStep[];
+  errors: string[];
+  notes: string[];
+}

@@ -165,6 +165,33 @@ def _knowledge_ingest(args: argparse.Namespace) -> None:
     print(json.dumps(asyncio.run(ingest(args.dir)), indent=2))
 
 
+def _runbooks_compile(args: argparse.Namespace) -> None:
+    import json
+
+    from aegis.core.config import get_settings
+    from aegis.knowledge.runbook_compiler import compile_corpus
+
+    books = compile_corpus(args.dir or get_settings().knowledge_dir)
+    if args.json:
+        print(json.dumps([b.as_dict() for b in books], indent=2))
+    else:
+        for b in books:
+            mark = "ok " if b.ok else "ERR"
+            print(f"{mark} {b.id:<34} {len(b.steps)} step(s)  {b.path}")
+            for st in b.steps:
+                gate = st.required_role or "automatic"
+                print(
+                    f"      {st.order}. {st.id}: {st.action} {st.params or ''} [{st.tier}, {gate}] when {st.when}"
+                )
+            for e in b.errors:
+                print(f"      error: {e}")
+            for n in b.notes:
+                print(f"      note: {n}")
+    bad = [b.id for b in books if not b.ok]
+    if bad:
+        raise SystemExit(f"{len(bad)} runbook(s) failed to compile: {', '.join(bad)}")
+
+
 def _prove(args: argparse.Namespace) -> None:
     from aegis.core.config import get_settings
     from aegis.core.logging import configure_logging
@@ -340,6 +367,10 @@ def main(argv: list[str] | None = None) -> None:
     ki = kn.add_parser("ingest", help="index the knowledge corpus and register its documents")
     ki.add_argument("--dir", help="corpus directory (default: AEGIS_KNOWLEDGE_DIR)")
     ki.set_defaults(func=_knowledge_ingest)
+    kc = kn.add_parser("compile", help="compile runbooks' aegis-action blocks; non-zero exit on any error")
+    kc.add_argument("--dir", help="corpus directory (default: AEGIS_KNOWLEDGE_DIR)")
+    kc.add_argument("--json", action="store_true", help="print the compiled plans as JSON")
+    kc.set_defaults(func=_runbooks_compile)
 
     ev = sub.add_parser("eval", help="evaluation harnesses").add_subparsers(dest="eval_cmd", required=True)
     er = ev.add_parser("retrieval", help="Recall@k, MRR and nDCG@k per retrieval mode")

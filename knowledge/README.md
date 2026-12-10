@@ -12,3 +12,7 @@ past incidents, service ownership) and cites them by document and section.
 
 Every document starts with YAML front matter (`id`, `title`, `kind`, `services`, `fault_classes`). Licence: MIT,
 as the rest of the repository.
+
+Runbooks can also carry typed remediation steps in fenced `aegis-action` blocks. `aegis knowledge compile` checks
+them against the action catalogue and the remediation policy; see [docs/knowledge.md](../docs/knowledge.md). A
+runbook whose blocks do not compile fails the unit tests.

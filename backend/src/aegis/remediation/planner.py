@@ -53,8 +53,23 @@ Return JSON matching the schema."""
 def heuristic_plan(
     fault_class: str, component: str, evidence: list[str], runbook_actions: list[str]
 ) -> PlanOutput:
-    base = FAULT_ACTIONS.get(fault_class, [])
     out = []
+    # Compiled runbook steps first (blueprint F13): typed, validated against the catalogue and policy.
+    for st in plan_steps(fault_class, component):
+        out.append(
+            ProposedAction(
+                action=st.action,  # type: ignore[arg-type]
+                params={k: v for k, v in st.params.items() if v is not None},
+                rationale=f"{st.why} (runbook {st.runbook}, step {st.id})"[:800],
+                expected_benefit=f"{', '.join(st.verify) or 'diagnostic data'} return to baseline"
+                if st.verify
+                else "Health, readiness and version recorded for the responder",
+                evidence=evidence[:5],
+            )
+        )
+    if out:
+        return PlanOutput(actions=out[:3])
+    base = FAULT_ACTIONS.get(fault_class, [])
     for name, params in base:
         spec = CATALOGUE[name]
         runbook = " Listed in the matching runbook." if name in runbook_actions else ""
@@ -79,6 +94,12 @@ def heuristic_plan(
     return PlanOutput(actions=out[:3])
 
 
+def plan_steps(fault_class: str, component: str) -> list[Any]:
+    from aegis.knowledge.runbook_compiler import plan_steps as compiled
+
+    return compiled(fault_class, component)
+
+
 def plan_request(
     incident_id: str,
     hypothesis: dict[str, Any],
@@ -97,6 +118,20 @@ def plan_request(
             [{k: c.get(k) for k in ("title", "section", "snippet", "actions")} for c in citations],
         )
         + f"\n\nActions listed by the cited runbooks: {', '.join(runbook_actions) or 'none'}"
+        + "\n\n"
+        + untrusted_json(
+            "compiled_runbook_steps",
+            [
+                {
+                    "runbook": st.runbook,
+                    "step": st.id,
+                    "action": st.action,
+                    "params": st.params,
+                    "why": st.why,
+                }
+                for st in plan_steps(hypothesis["fault_class"], hypothesis["component"])
+            ],
+        )
     )
     keys = [e["key"] for e in evidence]
     return LLMRequest(

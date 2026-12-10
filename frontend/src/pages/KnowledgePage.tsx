@@ -8,7 +8,8 @@ import { Panel } from "@/components/ui/Panel";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState, ErrorState, Skeleton } from "@/components/ui/States";
-import { useKnowledgeDoc, useKnowledgeDocs, useKnowledgeSearch, useMemory } from "@/lib/api/hooks";
+import { useCompiledRunbooks, useKnowledgeDoc, useKnowledgeDocs, useKnowledgeSearch, useMemory } from "@/lib/api/hooks";
+import type { Tone } from "@/components/ui/Badge";
 import { fmtDateTime, humanise } from "@/lib/format";
 
 const tabCls =
@@ -184,6 +185,50 @@ function Memory() {
   );
 }
 
+const TIER_TONE: Record<string, Tone> = { LOW: "healthy", MEDIUM: "warning", HIGH: "critical", CRITICAL: "critical" };
+
+/** Runbooks' typed aegis-action steps as the compiler accepted them, with the approval each will need. */
+function Compiled({ onOpen }: { onOpen: (id: string) => void }) {
+  const c = useCompiledRunbooks();
+  if (c.isLoading) return <Skeleton className="h-40" />;
+  if (c.isError) return <ErrorState error={c.error} onRetry={() => void c.refetch()} />;
+  if (!c.data?.length) return <EmptyState title="No runbooks" description="Runbooks live in knowledge/runbooks." />;
+  return (
+    <ol className="flex flex-col gap-3 text-xs" aria-label="Compiled runbooks">
+      {c.data.map((rb) => (
+        <li key={rb.id} className="rounded-xs border border-line/60 p-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="text-left text-ink underline-offset-2 hover:underline" onClick={() => onOpen(rb.id)}>
+              {rb.title}
+            </button>
+            {rb.ok ? <Badge tone="healthy">compiles</Badge> : <Badge tone="critical">{rb.errors.length} error(s)</Badge>}
+            <span className="text-ink-3">{rb.steps.length ? `${rb.steps.length} typed step(s)` : "prose only"}</span>
+          </div>
+          {rb.steps.length > 0 && (
+            <ol className="mt-1.5 flex flex-col gap-1">
+              {rb.steps.map((st) => (
+                <li key={st.id} className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-ink-3">{st.order}.</span>
+                  <Badge mono>{st.action}{Object.values(st.params).some((v) => v !== null) ? ` ${JSON.stringify(st.params)}` : ""}</Badge>
+                  <Badge tone={TIER_TONE[st.tier]}>{st.tier}</Badge>
+                  <span className="text-ink-3">{st.required_role ? `needs ${st.required_role}` : "runs automatically"}</span>
+                  <span className="text-ink-3">· when {st.when.map(humanise).join(", ")}</span>
+                  <p className="w-full pl-4 text-ink-2">{st.why}</p>
+                </li>
+              ))}
+            </ol>
+          )}
+          {[...rb.errors.map((e) => ["error", e]), ...rb.notes.map((n) => ["note", n])].map(([k, t]) => (
+            <p key={t} className={k === "error" ? "mt-1 text-critical" : "mt-1 text-ink-3"}>
+              {k}: {t}
+            </p>
+          ))}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** Runbooks, postmortems and validated incident memory. Read-only. */
 export function KnowledgePage() {
   const [open, setOpen] = useState<string | null>(null);
@@ -202,6 +247,9 @@ export function KnowledgePage() {
               <Tabs.Trigger value="memory" className={tabCls}>
                 Incident memory
               </Tabs.Trigger>
+              <Tabs.Trigger value="compiled" className={tabCls}>
+                Runbook steps
+              </Tabs.Trigger>
             </Tabs.List>
             <Tabs.Content value="search">
               <Search onOpen={setOpen} />
@@ -211,6 +259,9 @@ export function KnowledgePage() {
             </Tabs.Content>
             <Tabs.Content value="memory">
               <Memory />
+            </Tabs.Content>
+            <Tabs.Content value="compiled">
+              <Compiled onOpen={setOpen} />
             </Tabs.Content>
           </Tabs.Root>
         </Panel>

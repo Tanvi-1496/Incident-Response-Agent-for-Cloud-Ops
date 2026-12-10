@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
 import { stream } from "@/lib/sse";
 import type {
+  CompiledRunbook,
   SloRow,
   Action, AgentRun, AnalyticsSummary, BlastRadius, DecisionGraph, Topology, Evidence, EvidenceDetail, Hypothesis, Incident, IncidentEvent, Page,
   ReplayResult, Report, HypothesisRow, RcaSummary, Policies, AuditRecord, AuditVerify, UserRow, SystemStatus,
@@ -227,6 +228,10 @@ export function useKnowledgeSearch(q: string, kind: string) {
     enabled: q.length >= 2,
     retry: false,
   });
+}
+
+export function useCompiledRunbooks() {
+  return useQuery({ queryKey: ["knowledge", "compiled"], queryFn: () => api<CompiledRunbook[]>("/knowledge/runbooks/compiled") });
 }
 
 export function useKnowledgeDocs() {

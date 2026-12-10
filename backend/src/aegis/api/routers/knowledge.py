@@ -50,6 +50,42 @@ class SearchOut(BaseModel):
     results: list[CitationOut]
 
 
+class CompiledStepOut(BaseModel):
+    id: str
+    order: int
+    action: str
+    params: dict[str, Any]
+    when: list[str]
+    services: list[str]
+    why: str
+    verify: list[str]
+    tier: str
+    required_role: str | None
+
+
+class CompiledRunbookOut(BaseModel):
+    id: str
+    path: str
+    title: str
+    ok: bool
+    fault_classes: list[str]
+    services: list[str]
+    steps: list[CompiledStepOut]
+    errors: list[str]
+    notes: list[str]
+
+
+@router.get(
+    "/runbooks/compiled",
+    response_model=list[CompiledRunbookOut],
+    summary="Runbooks compiled into typed remediation steps, with any validation errors",
+)
+async def compiled_runbooks(_: Principal = Depends(current_principal)) -> list[CompiledRunbookOut]:
+    from aegis.knowledge.runbook_compiler import compiled_runbooks as compile_all
+
+    return [CompiledRunbookOut.model_validate(rb.as_dict()) for rb in compile_all()]
+
+
 @router.get(
     "/search", response_model=SearchOut, summary="Search runbooks, postmortems and architecture notes"
 )
