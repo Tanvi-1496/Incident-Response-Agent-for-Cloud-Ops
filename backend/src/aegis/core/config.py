@@ -147,6 +147,9 @@ class Settings(BaseSettings):
     sentinel_step_s: int = 15
     sentinel_threshold: float = 4.0
     sentinel_persistence: int = 3
+    # Use the MLflow registry's champion detection config (aegis-sentinel-config@champion) when MLFLOW_TRACKING_URI
+    # is set; falls back to sentinel_threshold/persistence when there is none or it is unusable.
+    sentinel_use_registry: bool = False
     sentinel_resolve_after_s: int = 300
 
     # --- OpenTelemetry (AEGIS observing itself) ---

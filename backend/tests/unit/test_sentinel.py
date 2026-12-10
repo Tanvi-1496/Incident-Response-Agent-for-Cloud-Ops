@@ -17,7 +17,7 @@ from aegis.sentinel.detectors import (
     ensemble_for,
 )
 from aegis.sentinel.evaluate import alarm_events, evaluate, score_series
-from aegis.sentinel.service import assess, still_anomalous
+from aegis.sentinel.service import WATCHES, above_routine_level, assess, still_anomalous
 
 
 def _noise(n: int = 400, seed: int = 1, level: float = 100.0, sd: float = 2.0) -> np.ndarray:
@@ -167,3 +167,46 @@ def test_fast_and_robust_stl_agree_on_seasonal_series() -> None:
     r = stl_parity(seasonal)
     assert r["series"] == len(seasonal) and r["point_agreement"] >= 0.95
     assert r["fast"]["recall"] >= r["robust"]["recall"] - 0.1
+
+
+def _pts(vals: list[float], step: float = 15.0) -> list[list[float]]:
+    return [[1000.0 + step * i, v] for i, v in enumerate(vals)]
+
+
+def test_a_pool_refilling_to_its_routine_level_is_not_an_alarm_regression_2026_12_09() -> None:
+    """Replayed live false alarms (INC-0013/0024): orders holds 4 of 5 connections; a restart empties the pool
+    for ten minutes and the refill back to 80% looked like a step up to the drift detector."""
+    # The stored orders series for the 90 minutes before the 18:46 alarm, run-length encoded at a 15 s step,
+    # with the 255 s scrape gap while the stack restarted.
+    runs = [
+        (0.8, 127),
+        (0.6, 20),
+        (0.8, 27),
+        (0.4, 20),
+        (0.8, 34),
+        (0.6, 30),
+        (0.0, 42),
+        (0.8, 4),
+        (0.4, 20),
+        (0.8, 21),
+    ]
+    pts: list[list[float]] = []
+    t = 1000.0
+    for value, n in runs:
+        for _ in range(n):
+            pts.append([t, value])
+            t += 255.0 if (value == 0.0 and len(pts) == 300) else 15.0
+    a = assess(pts, "ratio", "higher", threshold=4.0, persistence=3, drift=True, floor=0.25)
+    assert a.anomalous and a.since is not None  # the detectors alone do raise it
+    assert not above_routine_level(pts, a.since, 3, saturation=0.99)
+    pool = next(w for w in WATCHES if w.template == "db_pool_utilisation")
+    assert pool.routine
+
+
+def test_routine_level_guard_keeps_real_pool_faults() -> None:
+    leak = _pts([0.4] * 240 + [0.8] * 6)  # a leak above the everyday 40%
+    assert above_routine_level(leak, leak[240][0], 3, saturation=0.99)
+    full = _pts([1.0] * 200 + [0.4] * 40 + [1.0] * 6)  # saturated counts even if it was saturated before
+    assert above_routine_level(full, full[240][0], 3, saturation=0.99)
+    short = _pts([0.8] * 10 + [0.8] * 3)  # too little history to judge: the detection stands
+    assert above_routine_level(short, short[10][0], 3, saturation=0.99)

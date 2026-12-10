@@ -36,6 +36,7 @@ from aegis.remediation.planner import plan_request, sanitise_plan
 from aegis.remediation.report import generate_report
 from aegis.remediation.service import run_preflight, score, warden_request
 from aegis.remediation.verify import as_dicts, overall, verify_recovery
+from aegis.sentinel.registry import detection_config
 
 log = get_logger(__name__)
 ACTOR = "aegis"
@@ -313,7 +314,7 @@ async def verify_node(state: RemediationState) -> dict[str, Any]:
             onset - timedelta(minutes=2),
             settle_from,
             now(),
-            s.sentinel_threshold,
+            detection_config(s).threshold,
             run.id,
         )
         outcome = overall(verdicts)

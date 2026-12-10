@@ -20,7 +20,8 @@ RUN --mount=type=secret,id=extra_ca,required=false \
 
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH" \
-    HF_HOME=/data/models FASTEMBED_CACHE_PATH=/data/models MLFLOW_DISABLE_AGENT_HINT=1
+    HF_HOME=/data/models FASTEMBED_CACHE_PATH=/data/models MLFLOW_DISABLE_AGENT_HINT=1 \
+    MLFLOW_DISABLE_TELEMETRY=true DO_NOT_TRACK=true GIT_PYTHON_REFRESH=quiet
 WORKDIR /app
 # Apply Debian security updates published after the base image was built (Trivy gate in CI).
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*

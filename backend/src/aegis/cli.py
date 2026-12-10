@@ -257,6 +257,13 @@ def _eval_anomaly(args: argparse.Namespace) -> None:
         progress=True,
     )
     uri = log_to_mlflow(r) if r["complete"] else None
+    if args.promote:
+        if not uri:
+            print("--promote needs a complete evaluation and MLFLOW_TRACKING_URI.")
+        else:
+            from aegis.sentinel.registry import register_and_promote
+
+            print(json.dumps(register_and_promote(r), indent=2))
     if args.json:
         Path(args.json).write_text(json.dumps(r, indent=2), encoding="utf-8")
     print(to_markdown(r))
@@ -345,6 +352,11 @@ def main(argv: list[str] | None = None) -> None:
     ea.add_argument("--threshold", type=float, default=4.0)
     ea.add_argument("--persistence", type=int, default=2)
     ea.add_argument("--seed", type=int, default=42)
+    ea.add_argument(
+        "--promote",
+        action="store_true",
+        help="register the configuration in MLflow and make it champion if it beats the current one",
+    )
     ea.add_argument("--json", help="also write the full result as JSON to this path")
     ea.set_defaults(func=_eval_anomaly)
 

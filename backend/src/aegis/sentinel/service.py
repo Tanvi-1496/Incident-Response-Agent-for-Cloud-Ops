@@ -28,6 +28,7 @@ from aegis.events.bus import enqueue_job, get_redis, publish
 from aegis.incidents.schemas import AlertEvent
 from aegis.incidents.service import ingest_alert
 from aegis.sentinel.detectors import Drift, Ensemble, alarms, ensemble_for
+from aegis.sentinel.registry import apply_champion, detection_config
 from aegis.telemetry.backends import TelemetryBackend, TelemetryUnavailable, get_backend
 from aegis.telemetry.catalogue import get_template
 from aegis.telemetry.disturbance import Window, disturbed_windows, undisturbed
@@ -50,6 +51,7 @@ class Watch:
     severity: str
     drift: bool = False  # also run the drift detector (slow leaks)
     floor: float | None = None  # practical-significance floor overriding the unit default
+    routine: bool = False  # a new alarm must exceed the level the signal routinely held (bounded resources)
 
 
 WATCHES = (
@@ -57,7 +59,11 @@ WATCHES = (
     Watch("latency_p95", "AnomalousLatency", "sev3"),
     # Pools are small (Meridian: 5 connections), so utilisation moves in 20% steps; one connection more or
     # less is not an incident. Measured live: a 0.6 -> 0.8 step raised a false alarm with the 1% default.
-    Watch("db_pool_utilisation", "AnomalousPoolUtilisation", "sev3", drift=True, floor=0.25),
+    # Restarts empty a pool, and the refill back to its everyday level looks like a step up to the drift
+    # detector. Replayed over 2026-12-09: three orders alarms at 80%, the level orders held for 61-71% of
+    # the look-back, while every point was inside another incident's window, so no undisturbed baseline
+    # could refute them. `routine` drops those; a saturated pool always counts.
+    Watch("db_pool_utilisation", "AnomalousPoolUtilisation", "sev3", drift=True, floor=0.25, routine=True),
     Watch("memory_rss", "AnomalousMemoryGrowth", "sev3", drift=True),
     Watch("cpu_usage", "AnomalousCPU", "sev3"),
 )
@@ -187,6 +193,25 @@ def confirmed_against_undisturbed(
     )
 
 
+def above_routine_level(
+    points: list[list[float]], since: float, persistence: int, saturation: float | None = None
+) -> bool:
+    """Is a new detection above the level the signal held for most of the time before the onset? Pure.
+
+    A bounded resource that returns to its everyday level after a dip (a restart empties a connection pool,
+    which then refills) is not an incident, however much the dip moved the detectors' baselines. The newest
+    ``persistence`` points must all exceed the median of every point before the onset, disturbed or not: a
+    fault that has held a level for most of the look-back is already an open incident. A resource at
+    saturation always counts. With too little history it cannot judge, and the detection stands."""
+    before = np.array([v for t, v in points if t < since and np.isfinite(v)], dtype=float)
+    recent = np.array([v for t, v in points if t >= since and np.isfinite(v)][-persistence:], dtype=float)
+    if len(recent) < persistence or len(before) < 20:
+        return True
+    if saturation is not None and bool((recent >= saturation).all()):
+        return True
+    return bool((recent > float(np.median(before))).all())
+
+
 def _fmt(v: float | None, unit: str) -> str:
     if v is None:
         return "?"
@@ -222,6 +247,7 @@ async def run_cycle(backend: TelemetryBackend | None = None, now: datetime | Non
     now = now or utcnow()
     r = get_redis()
     start = now - timedelta(minutes=s.sentinel_lookback_minutes)
+    dc = detection_config(s)
     summary: dict[str, Any] = {"services": 0, "anomalies": [], "resolved": [], "suppressed": [], "errors": []}
     try:
         services = await _services(backend, now)
@@ -268,8 +294,8 @@ async def run_cycle(backend: TelemetryBackend | None = None, now: datetime | Non
                 series[0]["points"],
                 t.unit,
                 t.worse_when,
-                threshold=s.sentinel_threshold,
-                persistence=s.sentinel_persistence,
+                threshold=dc.threshold,
+                persistence=dc.persistence,
                 drift=w.drift,
                 floor=w.floor,
             )
@@ -288,8 +314,8 @@ async def run_cycle(backend: TelemetryBackend | None = None, now: datetime | Non
                     datetime.fromisoformat(prev["since"]).timestamp(),
                     t.unit,
                     t.worse_when,
-                    threshold=s.sentinel_threshold,
-                    persistence=s.sentinel_persistence,
+                    threshold=dc.threshold,
+                    persistence=dc.persistence,
                     floor=w.floor,
                     saturation=t.saturation,
                     reference=ref,
@@ -298,14 +324,26 @@ async def run_cycle(backend: TelemetryBackend | None = None, now: datetime | Non
                 if windows is None:
                     async with session_scope() as db:
                         windows = await disturbed_windows(db, svc, start, now)
+                if w.routine and not above_routine_level(
+                    series[0]["points"], a.since, dc.persistence, saturation=t.saturation
+                ):
+                    log.info(
+                        "sentinel.suppressed",
+                        field=field,
+                        value=a.value,
+                        expected=a.expected,
+                        reason="at the level the signal routinely held before the onset",
+                    )
+                    summary["suppressed"].append(field)
+                    continue
                 if not confirmed_against_undisturbed(
                     series[0]["points"],
                     a.since,
                     windows,
                     t.unit,
                     t.worse_when,
-                    threshold=s.sentinel_threshold,
-                    persistence=s.sentinel_persistence,
+                    threshold=dc.threshold,
+                    persistence=dc.persistence,
                     floor=w.floor,
                     saturation=t.saturation,
                     reference=await load_reference(r, svc, w.template),
@@ -380,6 +418,7 @@ async def run_sentinel() -> None:
     configure_logging()
     s = get_settings()
     log.info("sentinel.started", interval_s=s.sentinel_interval_s, watches=[w.template for w in WATCHES])
+    apply_champion(s)
     next_topology = 0.0
     while True:
         beat()

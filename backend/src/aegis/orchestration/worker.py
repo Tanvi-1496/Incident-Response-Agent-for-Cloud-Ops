@@ -175,6 +175,9 @@ async def handle_job(inv: Investigator, kind: str, payload: dict[str, Any]) -> N
 
 async def run_worker() -> None:
     configure_logging()
+    from aegis.sentinel.registry import apply_champion
+
+    apply_champion(get_settings())  # recovery verification uses the same detection threshold as the Sentinel
     s = get_settings()
     consumer = f"{socket.gethostname()}-{os.getpid()}"
     await ensure_job_group()

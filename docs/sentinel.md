@@ -42,9 +42,61 @@ The alert's `starts_at` is the first alarmed point (the onset), not the detectio
 
 Coverage: `tests/unit/test_sentinel.py` and `tests/integration/test_sentinel.py` (open → still open at 25 min → resolved after recovery).
 
+## Routine levels of bounded resources
+
+A restart empties a connection pool, and the refill back to its everyday level looks like a step up to the drift
+detector. For `db_pool_utilisation` (`Watch.routine`), a new alarm also needs `above_routine_level`: the newest
+`persistence` points must all be above the median of **every** point before the onset in the look-back, disturbed or
+not. A pool at saturation always counts, and with fewer than 20 earlier points the detection stands.
+
+Why not the undisturbed baseline alone: during the 2026-12-09 demo runs, other incidents' windows covered every
+orders point from 15:56 to 18:52, so `confirmed_against_undisturbed` had nothing to compare with and (by design)
+let the detection stand.
+
+**Measured** by replaying the Sentinel's own `assess` and confirmation code minute by minute over the stored
+Prometheus series (12-09 17:30 to 12-10 07:12), with only the incident windows known at each moment:
+
+| Service | Without the check | With it |
+|---|---|---|
+| orders (no pool fault ever injected) | 3 alarms at 80%, its routine level (61–71% of the look-back) | 0 |
+| inventory | 6 alarms: 3 at 100%, 3 at 60–80% (19:17, 19:54, 21:23) | 5: 4 at 100% (the routine-level 19:17 alarm now fires at 19:26, when the pool saturated) and one at 80% (19:59) that was above its pre-onset median; the 21:23 alarm at 60% after the stack was recreated is gone |
+
+The orders series behind the 18:46 alarm (INC-0013) is a unit-test fixture. Meridian exports no restart signal, so
+restart windows themselves cannot be excluded; this check does not need them.
+
+## MLflow registry (opt-in)
+
+The detection config (threshold and persistence) can be promoted through the MLflow Model Registry instead of being
+set by hand. Code: `backend/src/aegis/sentinel/registry.py`; tests: `tests/unit/test_sentinel_registry.py`.
+
+1. `aegis eval anomaly --promote` runs the offline evaluation, logs it to MLflow, and registers the config as a new
+   version of `aegis-sentinel-config`. The artefact is `config/sentinel-config.json`, and the version is tagged with
+   its gate metrics and the detector-code hash.
+2. **The promotion gate** (pure function `gate`) judges the online **ensemble**, not the best single detector. It
+   refuses partial evaluations and values outside threshold 2–10 or persistence 1–10. It also refuses a candidate whose F1
+   is below the champion's on any shared dataset, or whose false alarms per 1,000 points rise by more than 5%.
+   Refused versions stay registered, tagged `promotion=refused` with the reasons.
+3. Passing versions get the `champion` alias. The previous champion is recorded.
+4. With `AEGIS_SENTINEL_USE_REGISTRY=true` and `MLFLOW_TRACKING_URI` set, the Sentinel and the worker load the
+   champion at start-up. The worker needs it so that recovery verification uses the same threshold. They refuse it
+   if it is out of bounds or was evaluated with different detector code, and fall back to the settings when the
+   registry is unreachable. The config in force is logged as `sentinel.detection_config` with its source.
+
+The default is off, so a fresh install behaves exactly as the settings say.
+
+**Verified live (2026-12-10)** against the Compose MLflow server (`docker compose --profile ml run --rm sentinel aegis
+eval anomaly --promote ...`):
+1. Threshold 4 / persistence 3 was registered as version 1 and promoted (no champion yet); ensemble F1 0.703.
+2. Threshold 8 / persistence 6 was registered as version 2 and **refused**: "synthetic: F1 0.0800 below champion
+   0.7027".
+3. With `AEGIS_SENTINEL_USE_REGISTRY=true`, `apply_champion` loaded `registry:aegis-sentinel-config/1`.
+
+The NAB datasets need internet access and were not part of this run; the gate compares only datasets that both
+versions were evaluated on.
+
 ## Settings
 
-`AEGIS_SENTINEL_INTERVAL_S` (30), `AEGIS_SENTINEL_LOOKBACK_MINUTES` (90), `AEGIS_SENTINEL_STEP_S` (15), `AEGIS_SENTINEL_THRESHOLD` (4.0), `AEGIS_SENTINEL_PERSISTENCE` (3), `AEGIS_SENTINEL_RESOLVE_AFTER_S` (300).
+`AEGIS_SENTINEL_INTERVAL_S` (30), `AEGIS_SENTINEL_LOOKBACK_MINUTES` (90), `AEGIS_SENTINEL_STEP_S` (15), `AEGIS_SENTINEL_THRESHOLD` (4.0), `AEGIS_SENTINEL_PERSISTENCE` (3), `AEGIS_SENTINEL_RESOLVE_AFTER_S` (300), `AEGIS_SENTINEL_USE_REGISTRY` (false).
 
 ## MLflow
 

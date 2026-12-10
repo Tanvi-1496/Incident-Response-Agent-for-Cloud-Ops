@@ -39,6 +39,11 @@ x-aegis-env: &aegis-env
   AEGIS_KNOWLEDGE_DIR: /app/knowledge
   AEGIS_OTEL_ENDPOINT: ${AEGIS_OTEL_ENDPOINT:-}
   AEGIS_CORS_ORIGINS: '["http://localhost:8080","http://localhost:5173"]'
+  # Opt-in: the Sentinel and recovery verification use the detection config promoted in the MLflow registry
+  # (`aegis eval anomaly --promote`, docs/sentinel.md). Needs the ml profile; falls back to the settings.
+  AEGIS_SENTINEL_USE_REGISTRY: ${AEGIS_SENTINEL_USE_REGISTRY:-false}
+  MLFLOW_HTTP_REQUEST_MAX_RETRIES: "2"
+  MLFLOW_HTTP_REQUEST_TIMEOUT: "10"
 
 # Every service that runs the backend image declares how to build it. With only one of them building it, Compose
 # tried to *pull* aegis/backend:dev for the others first and failed on a clean machine ("pull access denied").
@@ -147,6 +152,8 @@ services:
     environment:
       <<: *aegis-env
       AEGIS_SERVICE_NAME: aegis-worker
+      # Read only when AEGIS_SENTINEL_USE_REGISTRY is on: recovery verification must use the Sentinel's threshold.
+      MLFLOW_TRACKING_URI: http://mlflow:5000
     volumes:
       - ./knowledge:/app/knowledge:ro
       - models:/data/models
@@ -335,6 +342,8 @@ services:
     environment:
       # MLflow 3 starts Huey workers for GenAI jobs by default; AEGIS logs metrics only.
       MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+      MLFLOW_DISABLE_TELEMETRY: "true"   # no usage reporting to mlflow-telemetry.io
+      DO_NOT_TRACK: "true"
     command: ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000", "--workers", "1", "--backend-store-uri", "sqlite:////data/mlflow/mlflow.db", "--artifacts-destination", "/data/mlflow/artifacts", "--allowed-hosts", "mlflow:5000,localhost:5000,127.0.0.1:5000"]
     volumes: [mlflowdata:/data/mlflow]
     ports: ["127.0.0.1:5000:5000"]
