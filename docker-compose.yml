@@ -58,10 +58,6 @@ x-meridian: &meridian
     MERIDIAN_DB_URL: postgresql://meridian:${MERIDIAN_DB_PASSWORD:-meridian}@postgres:5432/meridian
     OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
 
-secrets:
-  aegis_webhook_secret:
-    environment: AEGIS_ALERT_WEBHOOK_SECRET
-
 services:
   # ------------------------------------------------------------------ data
   postgres:
@@ -208,12 +204,20 @@ services:
     profiles: [obs]
     restart: unless-stopped
     mem_limit: 64m
-    command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
+    # The webhook credential comes from the same variable, with the same default, as the API's. It was a Compose
+    # secret sourced from the variable: with no .env that secret could not be created at all, and since a secret is
+    # copied only when the container is created, a changed value left Alertmanager sending the old one (live
+    # 2026-12-10: every delivery refused with 401). An environment value is part of Compose's config hash, so a new
+    # secret now recreates Alertmanager. The file is written at start-up, readable by the container user only.
+    environment:
+      AEGIS_ALERT_WEBHOOK_SECRET: ${AEGIS_ALERT_WEBHOOK_SECRET:-dev-only-insecure-webhook-secret}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        umask 077 && printf '%s' "$$AEGIS_ALERT_WEBHOOK_SECRET" > /tmp/webhook-secret &&
+        exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager
     volumes:
       - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-    secrets:
-      - source: aegis_webhook_secret
-        target: /etc/alertmanager/secrets/webhook-secret
     ports: ["127.0.0.1:9093:9093"]
 
   loki:

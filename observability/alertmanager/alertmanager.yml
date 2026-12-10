@@ -16,7 +16,7 @@ receivers:
         http_config:
           authorization:
             type: Bearer
-            credentials_file: /etc/alertmanager/secrets/webhook-secret
+            credentials_file: /tmp/webhook-secret  # written by the Compose entrypoint
 
 inhibit_rules:
   - source_matchers: [alertname = SLOFastBurn]

@@ -23,8 +23,8 @@ Verified on 9 December 2026 with the full Compose stack:
 
 1. `error_rate=0.35` fault injected into `orders` via `/admin/faults` at 16:05:12 UTC.
 2. `HighErrorRate{service="orders"}` went pending at 16:05:41 and fired one minute later.
-3. Alertmanager posted to the AEGIS webhook, authenticated with the shared secret from the
-   `aegis_webhook_secret` Compose secret.
+3. Alertmanager posted to the AEGIS webhook, authenticated with the shared secret (`AEGIS_ALERT_WEBHOOK_SECRET`,
+   the same variable and default as the API's; Alertmanager writes it to a private file at start-up).
 4. AEGIS opened `INC-0001 — orders: 5xx error ratio 36.24%` (sev2, `detected`) at 16:06:51.
 
 The downstream gateway alerts (`HighErrorRate{gateway}`, `UpstreamErrors{gateway}`) opened a **separate** incident,
